@@ -1174,6 +1174,17 @@ class _DashboardScreenState extends State<DashboardScreen> {
       );
 
   Widget requestCard(Map<String, dynamic> item) {
+    final requestType = switch (item['requestType']?.toString()) {
+      'molba' => 'Молба',
+      'baranje' => 'Барање',
+      'other' => 'Друго барање: ${item['otherRequestType'] ?? ''}',
+      _ => '',
+    };
+    String answerLabel(Object? value) => switch (value?.toString()) {
+      'yes' => 'Да',
+      'no' => 'Не',
+      _ => 'Не е проверено',
+    };
     final status = item['status']?.toString() ?? '';
     final recipientRoles =
         (item['recipientRoles'] as List<dynamic>? ?? const [])
@@ -1214,6 +1225,24 @@ class _DashboardScreenState extends State<DashboardScreen> {
           ),
           Text('${item['requestNumber'] ?? ''} · ${item['createdByName'] ?? ''} (${item['createdByRole'] ?? ''}) · ${item['createdAt'] ?? ''}',
               style: Theme.of(context).textTheme.bodySmall),
+          if (requestType.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Text('Вид на поднесок: $requestType',
+                style: const TextStyle(fontWeight: FontWeight.w600)),
+          ],
+          if ((item['applicantName']?.toString() ?? '').isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Text('Подносител: ${item['applicantName']} · ID број: ${item['applicantId']} · Крило/одделение: ${item['applicantWing']}'),
+            const SizedBox(height: 6),
+            Text('Прашалник: право на барање — ${answerLabel(item['rightToRequest'])}; рапорт/санкција — ${answerLabel(item['reportOrSanction'])}; активна забрана — ${answerLabel(item['activeBan'])}.'),
+            if (item['oneTimeVisit'] == true)
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Text(item['noPreviousOneTimeVisit'] == true
+                    ? 'Еднократна посета: нема претходна реализирана посета.'
+                    : 'Последна реализирана еднократна посета: ${item['lastOneTimeVisit'] ?? ''}.'),
+              ),
+          ],
           const SizedBox(height: 10),
           SelectableText(item['body']?.toString() ?? ''),
           if ((item['directorNote']?.toString() ?? '').isNotEmpty) ...[
