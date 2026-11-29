@@ -458,13 +458,22 @@ class _DashboardScreenState extends State<DashboardScreen> {
                         }
                       }
                     },
-              icon: saving
-                  ? const SizedBox.square(
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (saving) ...[
+                    const SizedBox.square(
                       dimension: 18,
                       child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : const Icon(Icons.person_add_alt_1),
-              label: Text(saving ? 'Се креира сметката…' : 'Креирај сметка'),
+                    ),
+                    const SizedBox(width: 10),
+                  ] else ...[
+                    const Icon(Icons.person_add_alt_1),
+                    const SizedBox(width: 8),
+                  ],
+                  Text(saving ? 'Се креира сметката…' : 'Креирај сметка'),
+                ],
+              ),
             ),
           ],
         ),
