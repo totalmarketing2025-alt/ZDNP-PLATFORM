@@ -20,7 +20,6 @@ jobs:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
       NGAD_LOGIN_PASSWORD: ${{ secrets.NGAD_LOGIN_PASSWORD }}
-      NGAD_RECOVERY_TOKEN: ${{ secrets.NGAD_RECOVERY_TOKEN }}
     outputs:
       api_url: ${{ steps.deploy.outputs.api_url }}
     steps:
@@ -37,9 +36,7 @@ jobs:
           test -n "$CLOUDFLARE_API_TOKEN" || { echo "::error::Missing CLOUDFLARE_API_TOKEN"; exit 1; }
           test -n "$CLOUDFLARE_ACCOUNT_ID" || { echo "::error::Missing CLOUDFLARE_ACCOUNT_ID"; exit 1; }
           test -n "$NGAD_LOGIN_PASSWORD" || { echo "::error::Missing NGAD_LOGIN_PASSWORD"; exit 1; }
-          test -n "$NGAD_RECOVERY_TOKEN" || { echo "::error::Missing NGAD_RECOVERY_TOKEN"; exit 1; }
           test "${#NGAD_LOGIN_PASSWORD}" -ge 16 || { echo "::error::NGAD_LOGIN_PASSWORD must be at least 16 characters"; exit 1; }
-          test "${#NGAD_RECOVERY_TOKEN}" -ge 48 || { echo "::error::NGAD_RECOVERY_TOKEN must be at least 48 characters"; exit 1; }
       - name: Install Worker tooling
         run: npm install --no-audit --no-fund
       - name: Check Worker source
@@ -62,11 +59,11 @@ jobs:
         run: |
           set +x
           printf '%s' "$NGAD_LOGIN_PASSWORD" | npx wrangler secret put NGAD_LOGIN_PASSWORD --config wrangler.toml
-      - name: Configure NGAD recovery secret on isolated Worker
+      - name: Configure isolated session-signing key
         shell: bash
         run: |
-          set +x
-          printf '%s' "$NGAD_RECOVERY_TOKEN" | npx wrangler secret put NGAD_RECOVERY_TOKEN --config wrangler.toml
+          set -euo pipefail
+          openssl rand -hex 32 | npx wrangler secret put SESSION_SIGNING_KEY --config wrangler.toml
       - name: Check isolated API health
         shell: bash
         run: |
