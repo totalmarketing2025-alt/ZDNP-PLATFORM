@@ -2,3 +2,11 @@ name = "zdnp-e-podnesoci-app-api"
 main = "src/worker.js"
 compatibility_date = "2026-11-29"
 workers_dev = true
+
+[[durable_objects.bindings]]
+name = "APP_STORE"
+class_name = "EPodnesociStore"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["EPodnesociStore"]
