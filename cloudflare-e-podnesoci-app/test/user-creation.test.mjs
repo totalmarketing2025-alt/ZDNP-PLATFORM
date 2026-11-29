@@ -178,6 +178,27 @@ test("source users submit structured requests and director sees every field", as
   assert.equal(item.oneTimeVisit, true);
   assert.equal(item.lastOneTimeVisit, "2026-11-20");
 
+  const byId = await send(store,
+    "/api/requests?q=000123456&sourceRole=closed_unit",
+    { cookie: directorCookie });
+  assert.equal(byId.status, 200);
+  assert.equal((await byId.json()).requests.length, 1, "ID search should find the request");
+
+  const byName = await send(store,
+    "/api/requests?q=test%20applicant&sourceRole=closed_unit",
+    { cookie: directorCookie });
+  assert.equal((await byName.json()).requests.length, 1, "name search should be case-insensitive");
+
+  const wrongGroup = await send(store,
+    "/api/requests?q=test%20applicant&sourceRole=open_unit",
+    { cookie: directorCookie });
+  assert.equal((await wrongGroup.json()).requests.length, 0, "group filter should exclude other units");
+
+  const invalidGroup = await send(store,
+    "/api/requests?sourceRole=not-a-role",
+    { cookie: directorCookie });
+  assert.equal(invalidGroup.status, 400);
+
   const invalidVisit = await send(store, "/api/requests", {
     method: "POST",
     cookie: staffCookie,
