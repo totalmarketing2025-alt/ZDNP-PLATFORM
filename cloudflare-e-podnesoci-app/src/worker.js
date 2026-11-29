@@ -82,6 +82,10 @@ export class EPodnesociStore {
         id INTEGER PRIMARY KEY AUTOINCREMENT, actor_id TEXT NOT NULL,
         action TEXT NOT NULL, target_id TEXT, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
       );
+      CREATE TABLE IF NOT EXISTS login_attempts (
+        fingerprint TEXT PRIMARY KEY, attempts INTEGER NOT NULL,
+        window_started INTEGER NOT NULL, locked_until INTEGER NOT NULL DEFAULT 0
+      );
     `);
   }
 
@@ -145,6 +149,11 @@ export class EPodnesociStore {
     const body = await readJson(request);
     if (!body || typeof body.username !== "string" || typeof body.password !== "string") return json({ error: "Погрешно корисничко име или лозинка." }, 401);
     const username = body.username.trim();
+    const ip = request.headers.get("CF-Connecting-IP") || "unknown";
+    const fingerprint = await sha256(username.toLowerCase() + ":" + ip);
+    const now = Date.now();
+    const attempt = this.sql.exec("SELECT attempts,window_started,locked_until FROM login_attempts WHERE fingerprint=?", fingerprint).toArray()[0];
+    if (attempt && attempt.locked_until > now) return json({ error: "Најавата е привремено заклучена. Почекај 15 минути." }, 429);
     let actor = null;
     if (username.toUpperCase() === "NGAD") {
       if (this.env.NGAD_LOGIN_PASSWORD && safeEqual(body.password, this.env.NGAD_LOGIN_PASSWORD)) {
@@ -154,9 +163,18 @@ export class EPodnesociStore {
       const user = this.sql.exec("SELECT * FROM users WHERE username=? COLLATE NOCASE AND enabled=1", username).toArray()[0];
       if (await verifyPassword(body.password, user)) actor = user;
     }
-    if (!actor) return json({ error: "Погрешно корисничко име или лозинка." }, 401);
+    if (!actor) {
+      const withinWindow = attempt && attempt.window_started > now - 15 * 60 * 1000;
+      const failures = withinWindow ? Number(attempt.attempts) + 1 : 1;
+      const lockUntil = failures >= 8 ? now + 15 * 60 * 1000 : 0;
+      this.sql.exec("INSERT INTO login_attempts(fingerprint,attempts,window_started,locked_until) VALUES(?,?,?,?) ON CONFLICT(fingerprint) DO UPDATE SET attempts=excluded.attempts,window_started=excluded.window_started,locked_until=excluded.locked_until", fingerprint, failures, withinWindow ? attempt.window_started : now, lockUntil);
+      return lockUntil
+        ? json({ error: "Најавата е привремено заклучена. Почекај 15 минути." }, 429)
+        : json({ error: "Погрешно корисничко име или лозинка." }, 401);
+    }
+    this.sql.exec("DELETE FROM login_attempts WHERE fingerprint=?", fingerprint);
     const token = randomHex();
-    this.sql.exec("INSERT INTO sessions(token_hash,user_id,expires_at) VALUES(?,?,?)", await sha256(token), actor.id, Date.now() + SESSION_MS);
+    this.sql.exec("INSERT INTO sessions(token_hash,user_id,expires_at) VALUES(?,?,?)", await sha256(token), actor.id, now + SESSION_MS);
     this.sql.exec("INSERT INTO audit_events(actor_id,action) VALUES(?,?)", actor.id, "login");
     return json({ ok: true }, 200, { "set-cookie": sessionCookie(token, Math.floor(SESSION_MS / 1000)) });
   }
