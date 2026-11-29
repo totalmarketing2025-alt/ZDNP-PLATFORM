@@ -270,6 +270,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
   String? error;
   List<dynamic> users = const [];
   List<dynamic> requests = const [];
+  final TextEditingController requestSearchController = TextEditingController();
+  Timer? requestSearchTimer;
+  int requestSearchGeneration = 0;
+  String selectedRequestGroup = 'all';
+  bool searchingRequests = false;
+  String? requestSearchError;
   bool promptedPassword = false;
 
   String get role => widget.user['role']?.toString() ?? '';
@@ -294,11 +300,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
   Future<void> load() async {
     setState(() { loading = true; error = null; });
     try {
-      if (admin) {
-        users = await widget.api.users();
-      } else {
-        requests = await widget.api.requests();
-      }
+      if (admin) users = await widget.api.users();
+      requests = await widget.api.requests(
+        search: requestSearchController.text,
+        sourceRole: selectedRequestGroup,
+      );
+      requestSearchError = null;
     } on ApiException catch (e) {
       error = e.message;
     } catch (_) {
@@ -306,6 +313,48 @@ class _DashboardScreenState extends State<DashboardScreen> {
     } finally {
       if (mounted) setState(() => loading = false);
     }
+  }
+
+  void scheduleRequestSearch() {
+    requestSearchTimer?.cancel();
+    requestSearchTimer = Timer(const Duration(milliseconds: 300), searchRequests);
+  }
+
+  Future<void> searchRequests() async {
+    final generation = ++requestSearchGeneration;
+    if (mounted) {
+      setState(() {
+        searchingRequests = true;
+        requestSearchError = null;
+      });
+    }
+    try {
+      final results = await widget.api.requests(
+        search: requestSearchController.text,
+        sourceRole: selectedRequestGroup,
+      );
+      if (!mounted || generation != requestSearchGeneration) return;
+      setState(() => requests = results);
+    } on ApiException catch (e) {
+      if (mounted && generation == requestSearchGeneration) {
+        setState(() => requestSearchError = e.message);
+      }
+    } catch (_) {
+      if (mounted && generation == requestSearchGeneration) {
+        setState(() => requestSearchError = 'Пребарувањето не успеа. Обиди се повторно.');
+      }
+    } finally {
+      if (mounted && generation == requestSearchGeneration) {
+        setState(() => searchingRequests = false);
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    requestSearchTimer?.cancel();
+    requestSearchController.dispose();
+    super.dispose();
   }
 
   Future<void> changePassword({bool required = false}) async {
@@ -1097,22 +1146,35 @@ class _DashboardScreenState extends State<DashboardScreen> {
                           onPressed: load, icon: const Icon(Icons.refresh)),
                     ),
                   )
-                else if (admin)
-                  userDirectory()
-                else if (requests.isEmpty)
-                  Card(
-                    child: Padding(
-                      padding: const EdgeInsets.all(24),
-                      child: Text(role == 'director'
-                          ? 'Нема барања што чекаат одлука.'
-                          : receiver
-                              ? 'Нема препратени барања.'
-                              : 'Сè уште немаш испратено барања.'),
+                else ...[
+                  if (admin) userDirectory(),
+                  requestSearchPanel(),
+                  if (requestSearchError != null)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 10),
+                      child: Text(
+                        requestSearchError!,
+                        style: TextStyle(color: Theme.of(context).colorScheme.error),
+                      ),
                     ),
-                  )
-                else
-                  ...requests.map((raw) =>
-                      requestCard(Map<String, dynamic>.from(raw as Map))),
+                  if (requests.isEmpty)
+                    Card(
+                      child: Padding(
+                        padding: const EdgeInsets.all(24),
+                        child: Text(requestSearchController.text.isNotEmpty ||
+                                selectedRequestGroup != 'all'
+                            ? 'Нема поднесоци што одговараат на пребарувањето.'
+                            : role == 'director'
+                                ? 'Нема барања што чекаат одлука.'
+                                : receiver
+                                    ? 'Нема препратени барања.'
+                                    : 'Сè уште немаш испратено барања.'),
+                      ),
+                    )
+                  else
+                    ...requests.map((raw) =>
+                        requestCard(Map<String, dynamic>.from(raw as Map))),
+                ],
               ],
             ),
           ),
@@ -1168,6 +1230,72 @@ class _DashboardScreenState extends State<DashboardScreen> {
                         ),
                 );
               }),
+            ],
+          ),
+        ),
+      );
+
+  Widget requestSearchPanel() => Card(
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              TextField(
+                controller: requestSearchController,
+                maxLength: 120,
+                decoration: InputDecoration(
+                  labelText: 'Пребарај поднесоци',
+                  hintText: 'ID број или име и презиме',
+                  prefixIcon: const Icon(Icons.search),
+                  suffixIcon: requestSearchController.text.isEmpty
+                      ? null
+                      : IconButton(
+                          tooltip: 'Исчисти пребарување',
+                          onPressed: () {
+                            requestSearchController.clear();
+                            searchRequests();
+                          },
+                          icon: const Icon(Icons.close),
+                        ),
+                  counterText: '',
+                  border: const OutlineInputBorder(),
+                ),
+                onChanged: (_) => scheduleRequestSearch(),
+              ),
+              const SizedBox(height: 12),
+              DropdownButtonFormField<String>(
+                initialValue: selectedRequestGroup,
+                decoration: const InputDecoration(
+                  labelText: 'Потекло на поднесокот',
+                  border: OutlineInputBorder(),
+                ),
+                items: const [
+                  DropdownMenuItem(value: 'all', child: Text('Сите одделенија')),
+                  DropdownMenuItem(value: 'closed_unit', child: Text('Зграда (затворено)')),
+                  DropdownMenuItem(value: 'open_unit', child: Text('Отворено одделение')),
+                  DropdownMenuItem(value: 'semi_open_unit', child: Text('Полуотворено одделение')),
+                ],
+                onChanged: (value) {
+                  if (value == null) return;
+                  setState(() => selectedRequestGroup = value);
+                  searchRequests();
+                },
+              ),
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  if (searchingRequests)
+                    const Padding(
+                      padding: EdgeInsets.only(right: 8),
+                      child: SizedBox.square(
+                        dimension: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      ),
+                    ),
+                  Text('Пронајдени поднесоци: ${requests.length}'),
+                ],
+              ),
             ],
           ),
         ),
