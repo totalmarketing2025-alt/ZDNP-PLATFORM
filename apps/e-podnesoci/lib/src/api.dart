@@ -17,26 +17,24 @@ class PortalApi {
   PortalApi({
     String baseUrl = const String.fromEnvironment(
       'ZDNP_API_BASE_URL',
-      defaultValue: 'https://www.zdnp.org',
+      defaultValue: 'https://zdnp-e-podnesoci-app-api.workers.dev',
     ),
     FlutterSecureStorage? secureStorage,
   })  : _baseUri = Uri.parse(baseUrl),
         _secureStorage = secureStorage ?? const FlutterSecureStorage();
 
   static const _sessionKey = 'zdnp_e_podnesoci_sid';
-
   final Uri _baseUri;
   final FlutterSecureStorage _secureStorage;
   final HttpClient _client = HttpClient()
     ..connectionTimeout = const Duration(seconds: 15);
-
   String? _sessionId;
 
   Future<void> restoreSession() async {
     _sessionId = await _secureStorage.read(key: _sessionKey);
   }
 
-  Future<Map<String, dynamic>> login({
+  Future<void> login({
     required String username,
     required String password,
   }) async {
@@ -50,11 +48,11 @@ class PortalApi {
         result.response.headers[HttpHeaders.setCookieHeader] ?? const <String>[];
     for (final cookie in cookies) {
       final match =
-          RegExp(r'(?:^|;\s*)sid=([a-f0-9]{64})(?:;|$)').firstMatch(cookie);
+          RegExp(r'(?:^|;\\s*)sid=([a-f0-9]{64})(?:;|$)').firstMatch(cookie);
       if (match != null) {
         _sessionId = match.group(1);
         await _secureStorage.write(key: _sessionKey, value: _sessionId);
-        return result.body;
+        return;
       }
     }
     throw const ApiException('Серверот не врати валидна сесија.');
@@ -62,17 +60,61 @@ class PortalApi {
 
   Future<Map<String, dynamic>> me() => get('/api/me');
 
-  Future<List<dynamic>> cases() async {
-    final result = await get('/api/cases');
-    return result['cases'] as List<dynamic>? ?? const [];
-  }
-
   Future<List<dynamic>> users() async {
     final result = await get('/api/users');
     return result['users'] as List<dynamic>? ?? const [];
   }
 
-  Future<Map<String, dynamic>> analytics() => get('/api/analytics');
+  Future<Map<String, dynamic>> createUser({
+    required String username,
+    required String displayName,
+    required String role,
+    required String password,
+  }) =>
+      post('/api/users', {
+        'username': username,
+        'displayName': displayName,
+        'role': role,
+        'password': password,
+      });
+
+  Future<void> resetUserPassword(String id, String password) async {
+    await post('/api/users/$id/reset-password', {'password': password});
+  }
+
+  Future<void> disableUser(String id) async {
+    await post('/api/users/$id/disable', const {});
+  }
+
+  Future<List<dynamic>> requests() async {
+    final result = await get('/api/requests');
+    return result['requests'] as List<dynamic>? ?? const [];
+  }
+
+  Future<void> submitRequest({
+    required String title,
+    required String body,
+  }) async {
+    await post('/api/requests', {'title': title, 'body': body});
+  }
+
+  Future<void> decideRequest({
+    required String id,
+    required String decision,
+    required String note,
+  }) async {
+    await post('/api/requests/$id/decision', {
+      'decision': decision,
+      'note': note,
+    });
+  }
+
+  Future<void> forwardRequest({
+    required String id,
+    required List<String> recipients,
+  }) async {
+    await post('/api/requests/$id/forward', {'recipients': recipients});
+  }
 
   Future<Map<String, dynamic>> get(String path) async =>
       (await _send(path)).body;
@@ -82,19 +124,6 @@ class PortalApi {
     Map<String, Object?> body,
   ) async =>
       (await _send(path, method: 'POST', body: body)).body;
-
-  Future<void> recoverNgad({
-    required String recoveryToken,
-    required String newPassword,
-  }) async {
-    await _send(
-      '/api/admin/recover-ngad',
-      method: 'POST',
-      body: {'newPassword': newPassword},
-      useSession: false,
-      extraHeaders: {'x-recovery-token': recoveryToken},
-    );
-  }
 
   Future<void> changePassword({
     required String oldPassword,
@@ -112,7 +141,7 @@ class PortalApi {
     try {
       await _send('/api/logout', method: 'POST');
     } on ApiException {
-      // The server may already have revoked the session.
+      // The server may already have revoked this session.
     } finally {
       _sessionId = null;
       await _secureStorage.delete(key: _sessionKey);
@@ -124,7 +153,6 @@ class PortalApi {
     String method = 'GET',
     Map<String, Object?>? body,
     bool useSession = true,
-    Map<String, String> extraHeaders = const {},
   }) async {
     final uri = _baseUri.resolve(path);
     if (uri.scheme != 'https' && uri.host != 'localhost') {
@@ -132,9 +160,6 @@ class PortalApi {
     }
     final request = await _client.openUrl(method, uri);
     request.headers.set(HttpHeaders.acceptHeader, 'application/json');
-    for (final entry in extraHeaders.entries) {
-      request.headers.set(entry.key, entry.value);
-    }
     if (body != null) {
       request.headers.contentType = ContentType.json;
       request.write(jsonEncode(body));
