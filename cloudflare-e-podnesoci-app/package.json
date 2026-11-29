@@ -1,0 +1,11 @@
+{
+  "name": "zdnp-e-podnesoci-app-api",
+  "private": true,
+  "version": "0.1.0",
+  "scripts": {
+    "check": "node --check src/worker.js"
+  },
+  "devDependencies": {
+    "wrangler": "^4.0.0"
+  }
+}
