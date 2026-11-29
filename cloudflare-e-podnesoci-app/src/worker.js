@@ -103,6 +103,7 @@ export class EPodnesociStore {
     const url = new URL(request.url);
     const path = url.pathname;
     const method = request.method.toUpperCase();
+    let actor = null;
     try {
       if (path === "/api/health" && method === "GET") return json({ ok: true, service: "zdnp-e-podnesoci-app-api", storage: "durable-object-sqlite" });
 
@@ -113,7 +114,7 @@ export class EPodnesociStore {
         return json({ ok: true }, 200, { "set-cookie": sessionCookie("", 0) });
       }
 
-      const actor = await this.current(request);
+      actor = await this.current(request);
       if (!actor) return json({ error: "unauthorized" }, 401);
       if (path === "/api/visits/live" && method === "GET") return this.connectVisits(request, actor);
       if (method !== "GET" && method !== "HEAD") {
@@ -155,7 +156,14 @@ export class EPodnesociStore {
       const message = String(error?.message || "");
       if (message.includes("UNIQUE constraint failed: users.role")) return json({ error: "Директорска сметка веќе постои. Исклучи ја старата сметка за да додадеш нова." }, 409);
       if (message.includes("UNIQUE constraint failed: users.username")) return json({ error: "Корисничкото име веќе постои." }, 409);
-      console.error("epodnesoci.api_error", { path, errorName: error?.name || "Error", error: message.slice(0, 180) });
+      const errorName = error?.name || "Error";
+      console.error("epodnesoci.api_error", { path, errorName, error: message.slice(0, 180) });
+      // Return a short diagnostic only to the authenticated central administrator
+      // while debugging account creation. All other users get the generic response.
+      if (path === "/api/users" && actor?.role === "admin") {
+        const diagnostic = (errorName + ": " + message).replace(/[\\r\\n]+/g, " ").slice(0, 180);
+        return json({ error: "Барањето не успеа. Дијагностика: " + diagnostic }, 500);
+      }
       return json({ error: "Барањето не успеа." }, 500);
     }
   }
