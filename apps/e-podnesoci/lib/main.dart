@@ -105,7 +105,7 @@ class LoginScreen extends StatefulWidget {
 
 class _LoginScreenState extends State<LoginScreen> {
   final form = GlobalKey<FormState>();
-  final username = TextEditingController(text: 'NGAD');
+  final username = TextEditingController();
   final password = TextEditingController();
   bool busy = false;
   String? error;
@@ -162,6 +162,7 @@ class _LoginScreenState extends State<LoginScreen> {
                             autocorrect: false,
                             decoration: const InputDecoration(
                               labelText: 'Корисничко име',
+                              helperText: 'NGAD или корисничко име од доделената сметка',
                               prefixIcon: Icon(Icons.person_outline),
                               border: OutlineInputBorder(),
                             ),
@@ -345,6 +346,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
     final password = TextEditingController();
     final form = GlobalKey<FormState>();
     String selectedRole = 'closed_unit';
+    bool saving = false;
+    String? submitError;
     final created = await showDialog<bool>(
       context: context,
       builder: (d) => StatefulBuilder(
@@ -407,33 +410,61 @@ class _DashboardScreenState extends State<DashboardScreen> {
                         : null,
                   ),
                   const SizedBox(height: 8),
-                  const Text('Корисникот ќе ја смени лозинката при првата најава.'),
+                  const Text('Корисникот ќе се најавува на истата најава како NGAD и ќе ја смени лозинката при првата најава.'),
+                  if (submitError != null) ...[
+                    const SizedBox(height: 10),
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: Text(
+                        submitError!,
+                        style: TextStyle(color: Theme.of(context).colorScheme.error),
+                      ),
+                    ),
+                  ],
                 ]),
               ),
             ),
           ),
           actions: [
-            TextButton(onPressed: () => Navigator.pop(d, false),
-                child: const Text('Откажи')),
+            TextButton(
+              onPressed: saving ? null : () => Navigator.pop(d, false),
+              child: const Text('Откажи'),
+            ),
             FilledButton(
-              onPressed: () async {
-                if (!form.currentState!.validate()) return;
-                try {
-                  await widget.api.createUser(
-                    username: username.text.trim(),
-                    displayName: name.text.trim(),
-                    role: selectedRole,
-                    password: password.text,
-                  );
-                  if (d.mounted) Navigator.pop(d, true);
-                } on ApiException catch (e) {
-                  if (d.mounted) {
-                    ScaffoldMessenger.of(d)
-                        .showSnackBar(SnackBar(content: Text(e.message)));
-                  }
-                }
-              },
-              child: const Text('Креирај сметка'),
+              onPressed: saving
+                  ? null
+                  : () async {
+                      if (!form.currentState!.validate()) return;
+                      refresh(() {
+                        saving = true;
+                        submitError = null;
+                      });
+                      try {
+                        await widget.api.createUser(
+                          username: username.text.trim(),
+                          displayName: name.text.trim(),
+                          role: selectedRole,
+                          password: password.text,
+                        );
+                        if (d.mounted) Navigator.pop(d, true);
+                      } catch (e) {
+                        if (d.mounted) {
+                          refresh(() {
+                            saving = false;
+                            submitError = e is ApiException
+                                ? e.message
+                                : 'Грешка во поврзувањето (${e.runtimeType}). Провери ја интернет-врската и обиди се повторно.';
+                          });
+                        }
+                      }
+                    },
+              icon: saving
+                  ? const SizedBox.square(
+                      dimension: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.person_add_alt_1),
+              label: Text(saving ? 'Се креира сметката…' : 'Креирај сметка'),
             ),
           ],
         ),
