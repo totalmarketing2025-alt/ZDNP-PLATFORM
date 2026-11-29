@@ -1,6 +1,7 @@
 const encoder = new TextEncoder();
 const SESSION_MS = 8 * 60 * 60 * 1000;
 const SESSION_COOKIE = "sid";
+const PBKDF2_ITERATIONS = 100_000;
 const ROLES = new Set(["admin", "director", "closed_unit", "open_unit", "semi_open_unit", "main_gate", "visitation"]);
 const SOURCE_ROLES = new Set(["closed_unit", "open_unit", "semi_open_unit"]);
 const TARGET_ROLES = new Set(["main_gate", "visitation"]);
@@ -25,7 +26,7 @@ function randomHex(size = 32) { return hex(crypto.getRandomValues(new Uint8Array
 async function sha256(value) { return hex(await crypto.subtle.digest("SHA-256", encoder.encode(value))); }
 async function passwordHash(password, salt = randomHex()) {
   const key = await crypto.subtle.importKey("raw", encoder.encode(password), "PBKDF2", false, ["deriveBits"]);
-  const bits = await crypto.subtle.deriveBits({ name: "PBKDF2", salt: encoder.encode(salt), iterations: 310000, hash: "SHA-256" }, key, 256);
+  const bits = await crypto.subtle.deriveBits({ name: "PBKDF2", salt: encoder.encode(salt), iterations: PBKDF2_ITERATIONS, hash: "SHA-256" }, key, 256);
   return { salt, hash: hex(bits) };
 }
 function safeEqual(a, b) {
