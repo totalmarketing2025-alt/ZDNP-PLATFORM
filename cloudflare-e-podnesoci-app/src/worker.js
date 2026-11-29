@@ -297,8 +297,9 @@ export class EPodnesociStore {
     } else if (actor.role === "director") {
       rows = this.sql.exec("SELECT * FROM requests ORDER BY created_at DESC" + limit).toArray();
     } else if (TARGET_ROLES.has(actor.role)) {
-      rows = this.sql.exec("SELECT * FROM requests WHERE status='forwarded' ORDER BY forwarded_at DESC" + limit).toArray()
-        .filter((row) => JSON.parse(row.recipient_roles || "[]").includes(actor.role));
+      // Main gate and visitation need the full list of director-approved requests
+      // to do their work, whether or not a sender has forwarded a copy to them.
+      rows = this.sql.exec("SELECT * FROM requests WHERE status IN ('approved','forwarded') ORDER BY COALESCE(forwarded_at,decided_at,created_at) DESC" + limit).toArray();
     } else {
       rows = this.sql.exec("SELECT * FROM requests WHERE created_by=? ORDER BY created_at DESC" + limit, actor.id).toArray();
     }
