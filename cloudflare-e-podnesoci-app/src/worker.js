@@ -254,14 +254,16 @@ export class EPodnesociStore {
       rows = this.sql.exec("SELECT * FROM requests WHERE created_by=? ORDER BY created_at DESC LIMIT 200", actor.id).toArray();
     }
     const users = this.sql.exec("SELECT id,username,display_name FROM users").toArray();
-    const names = new Map(users.map((user) => [user.id, user.display_name]));
-    names.set("ngad", "NGAD");
+    const names = new Map(users.map((user) => [user.id, user]));
+    names.set("ngad", { display_name: "NGAD", role: "admin" });
     const visible = actor.role === "director" ? rows.filter((row) => row.status === "pending_director") : rows;
     return json({ requests: visible.map((row) => ({
       id: row.id, requestNumber: row.request_number, title: row.title, body: row.body,
       status: row.status, directorNote: row.director_note, recipientRoles: JSON.parse(row.recipient_roles || "[]"),
       createdAt: row.created_at, updatedAt: row.updated_at, decidedAt: row.decided_at,
-      forwardedAt: row.forwarded_at, createdByName: names.get(row.created_by) || "Корисник",
+      forwardedAt: row.forwarded_at,
+      createdByName: names.get(row.created_by)?.display_name || "Корисник",
+      createdByRole: ROLE_LABELS[names.get(row.created_by)?.role] || "",
     })) });
   }
 
