@@ -302,7 +302,7 @@ export class EPodnesociStore {
     } else {
       rows = this.sql.exec("SELECT * FROM requests WHERE created_by=? ORDER BY created_at DESC" + limit, actor.id).toArray();
     }
-    const users = this.sql.exec("SELECT id,username,display_name FROM users").toArray();
+    const users = this.sql.exec("SELECT id,username,display_name,role FROM users").toArray();
     const names = new Map(users.map((user) => [user.id, user]));
     names.set("ngad", { display_name: "NGAD", role: "admin" });
     const visible = actor.role === "director" ? rows.filter((row) => row.status === "pending_director") : rows;
