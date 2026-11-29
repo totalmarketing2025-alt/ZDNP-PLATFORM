@@ -350,7 +350,7 @@ export class EPodnesociStore {
     const now = new Date().toISOString();
     const requestNumber = "EP-" + now.slice(0, 4) + "-" + randomHex(4).toUpperCase();
     this.sql.exec(
-      "INSERT INTO requests(id,request_number,created_by,title,body,status,created_at,updated_at,request_type,other_request_type,applicant_name,applicant_id,applicant_wing,right_to_request,report_or_sanction,active_ban,one_time_visit,no_previous_one_time_visit,last_one_time_visit) VALUES(?,?,?,?,?,'pending_director',?,?,?,?,?,?,?,?,?,?,?,?)",
+      "INSERT INTO requests(id,request_number,created_by,title,body,status,created_at,updated_at,request_type,other_request_type,applicant_name,applicant_id,applicant_wing,right_to_request,report_or_sanction,active_ban,one_time_visit,no_previous_one_time_visit,last_one_time_visit) VALUES(?,?,?,?,?,'pending_director',?,?,?,?,?,?,?,?,?,?,?,?,?)",
       id, requestNumber, actor.id, title, message, now, now, requestType, otherRequestType,
       applicantName, applicantId, applicantWing, body.rightToRequest, body.reportOrSanction,
       body.activeBan, oneTimeVisit ? 1 : 0, noPreviousOneTimeVisit ? 1 : 0,
