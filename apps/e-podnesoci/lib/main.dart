@@ -85,7 +85,7 @@ class _EPodnesociAppState extends State<EPodnesociApp> {
             : user == null
                 ? LoginScreen(onLogin: _login)
                 : DashboardScreen(
-                    key: ValueKey(${user!['id']}),
+                    key: ValueKey(user!['id']),
                     api: api,
                     user: user!,
                     onLogout: _logout,
@@ -377,7 +377,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   ),
                   const SizedBox(height: 10),
                   DropdownButtonFormField<String>(
-                    value: selectedRole,
+                    initialValue: selectedRole,
                     decoration: const InputDecoration(
                         labelText: 'Корисничка група',
                         border: OutlineInputBorder()),
