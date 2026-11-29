@@ -859,7 +859,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
               ),
             ],
           ),
-          Text('${item['requestNumber'] ?? ''} · ${item['createdByName'] ?? ''} · ${item['createdAt'] ?? ''}',
+          Text('${item['requestNumber'] ?? ''} · ${item['createdByName'] ?? ''} (${item['createdByRole'] ?? ''}) · ${item['createdAt'] ?? ''}',
               style: Theme.of(context).textTheme.bodySmall),
           const SizedBox(height: 10),
           SelectableText(item['body']?.toString() ?? ''),
