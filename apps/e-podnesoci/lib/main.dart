@@ -1177,7 +1177,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                             : role == 'director'
                                 ? 'Нема барања што чекаат одлука.'
                                 : receiver
-                                    ? 'Нема препратени барања.'
+                                    ? 'Нема одобрени барања.'
                                     : 'Сè уште немаш испратено барања.'),
                       ),
                     )
@@ -1251,6 +1251,11 @@ class _DashboardScreenState extends State<DashboardScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              if (receiver) ...[
+                Text('Преглед и пребарување на одобрените барања од сите одделенија.',
+                    style: Theme.of(context).textTheme.bodyMedium),
+                const SizedBox(height: 12),
+              ],
               TextField(
                 controller: requestSearchController,
                 maxLength: 120,
