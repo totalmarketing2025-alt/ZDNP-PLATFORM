@@ -107,7 +107,7 @@ export class EPodnesociStore {
     try {
       if (path === "/api/health" && method === "GET") return json({ ok: true, service: "zdnp-e-podnesoci-app-api", storage: "durable-object-sqlite" });
 
-      if (path === "/api/login" && method === "POST") return this.login(request);
+      if (path === "/api/login" && method === "POST") return await this.login(request);
       if (path === "/api/logout" && method === "POST") {
         const user = await this.current(request);
         if (user) this.sql.exec("DELETE FROM sessions WHERE user_id=?", user.id);
@@ -124,7 +124,7 @@ export class EPodnesociStore {
       }
 
       if (path === "/api/me" && method === "GET") return json({ id: actor.id, username: actor.username, displayName: actor.display_name, role: actor.role, roleLabel: ROLE_LABELS[actor.role], mustChangePassword: !!actor.must_change_password, centralAdmin: actor.role === "admin" });
-      if (path === "/api/change-password" && method === "POST") return this.changePassword(request, actor);
+      if (path === "/api/change-password" && method === "POST") return await this.changePassword(request, actor);
 
       if (path === "/api/users" && method === "GET") {
         if (actor.role !== "admin") return json({ error: "forbidden" }, 403);
@@ -132,18 +132,18 @@ export class EPodnesociStore {
         users.unshift({ id: "ngad", username: "NGAD", display_name: "NGAD", role: "admin", enabled: 1, must_change_password: 0 });
         return json({ users });
       }
-      if (path === "/api/users" && method === "POST") return this.createUser(request, actor);
+      if (path === "/api/users" && method === "POST") return await this.createUser(request, actor);
       const userAction = path.match(/^\/api\/users\/([a-f0-9-]{36})\/(disable|reset-password)$/i);
-      if (userAction && method === "POST") return this.userAction(request, actor, userAction[1], userAction[2]);
+      if (userAction && method === "POST") return await this.userAction(request, actor, userAction[1], userAction[2]);
 
       if (path === "/api/requests" && method === "GET") return this.listRequests(actor);
-      if (path === "/api/requests" && method === "POST") return this.createRequest(request, actor);
+      if (path === "/api/requests" && method === "POST") return await this.createRequest(request, actor);
       const decision = path.match(/^\/api\/requests\/([a-f0-9-]{36})\/decision$/i);
-      if (decision && method === "POST") return this.decideRequest(request, actor, decision[1]);
+      if (decision && method === "POST") return await this.decideRequest(request, actor, decision[1]);
       const forward = path.match(/^\/api\/requests\/([a-f0-9-]{36})\/forward$/i);
-      if (forward && method === "POST") return this.forwardRequest(request, actor, forward[1]);
+      if (forward && method === "POST") return await this.forwardRequest(request, actor, forward[1]);
       if (path === "/api/visits" && method === "GET") return this.listVisits(url);
-      if (path === "/api/visits" && method === "POST") return this.saveVisit(request, actor);
+      if (path === "/api/visits" && method === "POST") return await this.saveVisit(request, actor);
       const visitAction = path.match(/^\/api\/visits\/([a-f0-9-]{36})$/i);
       if (visitAction && method === "DELETE") return this.deleteVisit(actor, visitAction[1]);
       if (path === "/api/analytics" && method === "GET" && actor.role === "admin") {
