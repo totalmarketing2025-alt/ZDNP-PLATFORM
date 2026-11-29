@@ -98,6 +98,24 @@ export class EPodnesociStore {
         window_started INTEGER NOT NULL, locked_until INTEGER NOT NULL DEFAULT 0
       );
     `);
+
+    const requestColumns = new Set(this.sql.exec("PRAGMA table_info(requests)").toArray().map((column) => column.name));
+    const requestColumnMigrations = [
+      ["request_type", "TEXT NOT NULL DEFAULT 'baranje'"],
+      ["other_request_type", "TEXT NOT NULL DEFAULT ''"],
+      ["applicant_name", "TEXT NOT NULL DEFAULT ''"],
+      ["applicant_id", "TEXT NOT NULL DEFAULT ''"],
+      ["applicant_wing", "TEXT NOT NULL DEFAULT ''"],
+      ["right_to_request", "TEXT NOT NULL DEFAULT 'unknown'"],
+      ["report_or_sanction", "TEXT NOT NULL DEFAULT 'unknown'"],
+      ["active_ban", "TEXT NOT NULL DEFAULT 'unknown'"],
+      ["one_time_visit", "INTEGER NOT NULL DEFAULT 0"],
+      ["no_previous_one_time_visit", "INTEGER NOT NULL DEFAULT 0"],
+      ["last_one_time_visit", "TEXT"],
+    ];
+    for (const [column, definition] of requestColumnMigrations) {
+      if (!requestColumns.has(column)) this.sql.exec(`ALTER TABLE requests ADD COLUMN ${column} ${definition}`);
+    }
   }
 
   async fetch(request) {
@@ -284,6 +302,11 @@ export class EPodnesociStore {
     return json({ requests: visible.map((row) => ({
       id: row.id, requestNumber: row.request_number, title: row.title, body: row.body,
       status: row.status, directorNote: row.director_note, recipientRoles: JSON.parse(row.recipient_roles || "[]"),
+      requestType: row.request_type, otherRequestType: row.other_request_type,
+      applicantName: row.applicant_name, applicantId: row.applicant_id, applicantWing: row.applicant_wing,
+      rightToRequest: row.right_to_request, reportOrSanction: row.report_or_sanction, activeBan: row.active_ban,
+      oneTimeVisit: !!row.one_time_visit, noPreviousOneTimeVisit: !!row.no_previous_one_time_visit,
+      lastOneTimeVisit: row.last_one_time_visit,
       createdAt: row.created_at, updatedAt: row.updated_at, decidedAt: row.decided_at,
       forwardedAt: row.forwarded_at,
       createdByName: names.get(row.created_by)?.display_name || "Корисник",
@@ -294,13 +317,45 @@ export class EPodnesociStore {
   async createRequest(request, actor) {
     if (!SOURCE_ROLES.has(actor.role)) return json({ error: "Само затвореното, отвореното и полуотвореното одделение може да испраќа барања до директорот." }, 403);
     const body = await readJson(request);
-    const title = cleanText(body?.title, 180);
+    const requestType = body?.requestType;
+    const otherRequestType = cleanText(body?.otherRequestType, 120);
+    const applicantName = cleanText(body?.applicantName, 120);
+    const applicantId = cleanText(body?.applicantId, 32);
+    const applicantWing = cleanText(body?.applicantWing, 120);
     const message = cleanText(body?.body, 6000);
-    if (title.length < 3 || message.length < 10) return json({ error: "Насловот и образложението се задолжителни." }, 400);
+    const answers = [body?.rightToRequest, body?.reportOrSanction, body?.activeBan];
+    const validAnswer = (value) => ["yes", "no", "unknown"].includes(value);
+    const oneTimeVisit = body?.oneTimeVisit === true;
+    const noPreviousOneTimeVisit = body?.noPreviousOneTimeVisit === true;
+    const lastOneTimeVisit = typeof body?.lastOneTimeVisit === "string" ? body.lastOneTimeVisit : "";
+    const validDate = (value) => /^\d{4}-\d{2}-\d{2}$/.test(value)
+      && Number.isFinite(Date.parse(value + "T00:00:00Z"))
+      && new Date(value + "T00:00:00Z").toISOString().slice(0, 10) === value;
+    if (!["molba", "baranje", "other"].includes(requestType)
+      || (requestType === "other" && otherRequestType.length < 2)
+      || applicantName.length < 3
+      || !/^\d{1,32}$/.test(applicantId)
+      || !applicantWing
+      || message.length < 10
+      || !answers.every(validAnswer)
+      || (oneTimeVisit && !noPreviousOneTimeVisit && !validDate(lastOneTimeVisit))
+      || (!oneTimeVisit && (noPreviousOneTimeVisit || lastOneTimeVisit))) {
+      return json({ error: "Пополнете ги задолжителните податоци, прашањата и податокот за еднократната посета." }, 400);
+    }
+    const typeLabels = { molba: "Молба", baranje: "Барање", other: "Друго барање" };
+    const title = (requestType === "other"
+      ? typeLabels[requestType] + ": " + otherRequestType
+      : typeLabels[requestType]) + " — " + applicantName;
     const id = crypto.randomUUID();
     const now = new Date().toISOString();
     const requestNumber = "EP-" + now.slice(0, 4) + "-" + randomHex(4).toUpperCase();
-    this.sql.exec("INSERT INTO requests(id,request_number,created_by,title,body,status,created_at,updated_at) VALUES(?,?,?,?,?,'pending_director',?,?)", id, requestNumber, actor.id, title, message, now, now);
+    this.sql.exec(
+      "INSERT INTO requests(id,request_number,created_by,title,body,status,created_at,updated_at,request_type,other_request_type,applicant_name,applicant_id,applicant_wing,right_to_request,report_or_sanction,active_ban,one_time_visit,no_previous_one_time_visit,last_one_time_visit) VALUES(?,?,?,?,?,'pending_director',?,?,?,?,?,?,?,?,?,?,?,?)",
+      id, requestNumber, actor.id, title, message, now, now, requestType, otherRequestType,
+      applicantName, applicantId, applicantWing, body.rightToRequest, body.reportOrSanction,
+      body.activeBan, oneTimeVisit ? 1 : 0, noPreviousOneTimeVisit ? 1 : 0,
+      oneTimeVisit && !noPreviousOneTimeVisit ? lastOneTimeVisit : null,
+    );
     this.sql.exec("INSERT INTO audit_events(actor_id,action,target_id) VALUES(?,?,?)", actor.id, "submit-request", id);
     return json({ id, requestNumber, status: "pending_director" }, 201);
   }
