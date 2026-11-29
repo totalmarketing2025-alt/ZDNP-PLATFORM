@@ -155,7 +155,7 @@ export class EPodnesociStore {
       const userAction = path.match(/^\/api\/users\/([a-f0-9-]{36})\/(disable|reset-password)$/i);
       if (userAction && method === "POST") return await this.userAction(request, actor, userAction[1], userAction[2]);
 
-      if (path === "/api/requests" && method === "GET") return this.listRequests(actor);
+      if (path === "/api/requests" && method === "GET") return this.listRequests(actor, url);
       if (path === "/api/requests" && method === "POST") return await this.createRequest(request, actor);
       const decision = path.match(/^\/api\/requests\/([a-f0-9-]{36})\/decision$/i);
       if (decision && method === "POST") return await this.decideRequest(request, actor, decision[1]);
@@ -283,23 +283,30 @@ export class EPodnesociStore {
     return json({ ok: true });
   }
 
-  async listRequests(actor) {
+  async listRequests(actor, url) {
+    const search = cleanText(url.searchParams.get("q") || "", 120).toLocaleLowerCase();
+    const sourceRole = url.searchParams.get("sourceRole") || "all";
+    if (sourceRole !== "all" && !SOURCE_ROLES.has(sourceRole)) {
+      return json({ error: "Одделението за пребарување не е валидно." }, 400);
+    }
+    const searching = !!search || sourceRole !== "all";
+    const limit = searching ? "" : " LIMIT 200";
     let rows;
     if (actor.role === "admin") {
-      rows = this.sql.exec("SELECT * FROM requests ORDER BY created_at DESC LIMIT 200").toArray();
+      rows = this.sql.exec("SELECT * FROM requests ORDER BY created_at DESC" + limit).toArray();
     } else if (actor.role === "director") {
-      rows = this.sql.exec("SELECT * FROM requests ORDER BY created_at DESC LIMIT 200").toArray();
+      rows = this.sql.exec("SELECT * FROM requests ORDER BY created_at DESC" + limit).toArray();
     } else if (TARGET_ROLES.has(actor.role)) {
-      rows = this.sql.exec("SELECT * FROM requests WHERE status='forwarded' ORDER BY forwarded_at DESC LIMIT 200").toArray()
+      rows = this.sql.exec("SELECT * FROM requests WHERE status='forwarded' ORDER BY forwarded_at DESC" + limit).toArray()
         .filter((row) => JSON.parse(row.recipient_roles || "[]").includes(actor.role));
     } else {
-      rows = this.sql.exec("SELECT * FROM requests WHERE created_by=? ORDER BY created_at DESC LIMIT 200", actor.id).toArray();
+      rows = this.sql.exec("SELECT * FROM requests WHERE created_by=? ORDER BY created_at DESC" + limit, actor.id).toArray();
     }
     const users = this.sql.exec("SELECT id,username,display_name FROM users").toArray();
     const names = new Map(users.map((user) => [user.id, user]));
     names.set("ngad", { display_name: "NGAD", role: "admin" });
     const visible = actor.role === "director" ? rows.filter((row) => row.status === "pending_director") : rows;
-    return json({ requests: visible.map((row) => ({
+    const mapped = visible.map((row) => ({
       id: row.id, requestNumber: row.request_number, title: row.title, body: row.body,
       status: row.status, directorNote: row.director_note, recipientRoles: JSON.parse(row.recipient_roles || "[]"),
       requestType: row.request_type, otherRequestType: row.other_request_type,
@@ -311,7 +318,16 @@ export class EPodnesociStore {
       forwardedAt: row.forwarded_at,
       createdByName: names.get(row.created_by)?.display_name || "Корисник",
       createdByRole: ROLE_LABELS[names.get(row.created_by)?.role] || "",
-    })) });
+      createdByRoleCode: names.get(row.created_by)?.role || "",
+    }));
+    const filtered = mapped.filter((item) => {
+      if (sourceRole !== "all" && item.createdByRoleCode !== sourceRole) return false;
+      if (!search) return true;
+      const searchable = [item.applicantId, item.applicantName, item.createdByName,
+        item.applicantWing, item.createdByRole, item.title].join(" ").toLocaleLowerCase();
+      return searchable.includes(search);
+    });
+    return json({ requests: filtered });
   }
 
   async createRequest(request, actor) {
