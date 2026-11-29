@@ -129,14 +129,15 @@ class PortalApi {
     required String time,
     required String details,
   }) async {
-    await post('/api/visits', {
-      if (id != null) 'id': id,
+    final body = <String, Object?>{
       'date': date,
       'type': type,
-      if (groupNumber != null) 'groupNumber': groupNumber,
       'time': time,
       'details': details,
-    });
+    };
+    if (id != null) body['id'] = id;
+    if (groupNumber != null) body['groupNumber'] = groupNumber;
+    await post('/api/visits', body);
   }
 
   Future<void> deleteVisit(String id) async {

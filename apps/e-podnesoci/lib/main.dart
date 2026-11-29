@@ -914,11 +914,6 @@ class _VisitsCalendarState extends State<VisitsCalendar> {
   static const weekdays = [
     'Понеделник', 'Вторник', 'Среда', 'Четврток', 'Петок', 'Сабота', 'Недела'
   ];
-  static const months = [
-    'јануари', 'февруари', 'март', 'април', 'мај', 'јуни',
-    'јули', 'август', 'септември', 'октомври', 'ноември', 'декември'
-  ];
-
   late DateTime weekStart;
   List<dynamic> visits = const [];
   bool loadingVisits = true;
@@ -1118,7 +1113,7 @@ class _VisitsCalendarState extends State<VisitsCalendar> {
             color: free ? const Color(0xFFB36A00) : const Color(0xFF147A70)),
         title: Text(title),
         subtitle: Text(subtitle),
-        trailing: Wrap(mainAxisSize: MainAxisSize.min, children: [
+        trailing: Wrap(children: [
           IconButton(
             tooltip: item == null ? 'Додај распоред' : 'Уреди',
             onPressed: () => editVisit(date: date, type: type, groupNumber: groupNumber, item: item),
