@@ -6,11 +6,11 @@ This Worker is isolated from the public ZDNP website and from the existing `zdnp
 
 Until persistent storage is configured, the API:
 - verifies only the NGAD account using the server-side `NGAD_LOGIN_PASSWORD` secret;
-- uses `NGAD_RECOVERY_TOKEN` only as a server-side HMAC key for short-lived app sessions and recovery authorization;
+- uses a randomly generated server-only signing key for short-lived app sessions;
 - returns clearly fictional sample users, cases, and activity;
 - does not save or accept real submissions, users, or case changes.
 
-The native Android and Windows builds are made by the separate deployment workflow, which passes the new Worker URL as `ZDNP_API_BASE_URL`. Never put either secret in the app binary or source code.
+The native Android and Windows builds are made by the separate deployment workflow, which passes the new Worker URL as `ZDNP_API_BASE_URL`. Never put the login password or session-signing key in the app binary or source code. The existing NGAD recovery token remains on the original Worker and is not copied into this isolated service.
 
 ## Storage later
 
@@ -21,6 +21,5 @@ There is deliberately no D1 binding here. Add a dedicated storage design before 
 - `CLOUDFLARE_API_TOKEN`: account token with Workers Scripts Edit.
 - `CLOUDFLARE_ACCOUNT_ID`.
 - `NGAD_LOGIN_PASSWORD`.
-- `NGAD_RECOVERY_TOKEN`.
 
 The workflow deploys only this Worker on its `workers.dev` address; it does not change `zdnp.org` routes.
