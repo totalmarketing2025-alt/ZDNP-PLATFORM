@@ -144,6 +144,28 @@ test("source users submit structured requests and director sees every field", as
   const directorCookie =
       "sid=" + /(?:^|;\s*)sid=([a-f0-9]{64})(?:;|$)/i.exec(directorLogin.headers.get("set-cookie") || "")?.[1];
 
+  async function createAndLogin(username, displayName, role, password) {
+    const created = await send(store, "/api/users", {
+      method: "POST",
+      cookie: adminCookie,
+      body: { username, displayName, role, password },
+    });
+    assert.equal(created.status, 201, await created.text());
+    const loggedIn = await send(store, "/api/login", {
+      method: "POST",
+      body: { username, password },
+    });
+    assert.equal(loggedIn.status, 200, await loggedIn.text());
+    const sid = /(?:^|;\\s*)sid=([a-f0-9]{64})(?:;|$)/i
+      .exec(loggedIn.headers.get("set-cookie") || "")?.[1];
+    assert.ok(sid, `${role} login must set a valid session cookie`);
+    return "sid=" + sid;
+  }
+  const gateCookie = await createAndLogin(
+    "maingate", "Main Gate", "main_gate", "simulation-gate-password-123");
+  const visitationCookie = await createAndLogin(
+    "visitation", "Visitation", "visitation", "simulation-visit-password-123");
+
   const payload = {
     requestType: "molba",
     otherRequestType: "",
@@ -165,6 +187,20 @@ test("source users submit structured requests and director sees every field", as
   });
   const submittedBody = await submitted.json();
   assert.equal(submitted.status, 201, JSON.stringify(submittedBody));
+
+  const rejectedSubmit = await send(store, "/api/requests", {
+    method: "POST",
+    cookie: staffCookie,
+    body: { ...payload, applicantName: "Rejected Applicant", applicantId: "009999" },
+  });
+  const rejectedBody = await rejectedSubmit.json();
+  assert.equal(rejectedSubmit.status, 201, JSON.stringify(rejectedBody));
+  for (const [role, cookie] of [["main_gate", gateCookie], ["visitation", visitationCookie]]) {
+    const pending = await send(store, "/api/requests", { cookie });
+    assert.equal(pending.status, 200);
+    assert.equal((await pending.json()).requests.length, 0,
+      `${role} must not see requests waiting for the director`);
+  }
 
   const listed = await send(store, "/api/requests", { cookie: directorCookie });
   const item = (await listed.json()).requests.find((request) => request.id === submittedBody.id);
@@ -198,6 +234,47 @@ test("source users submit structured requests and director sees every field", as
     "/api/requests?sourceRole=not-a-role",
     { cookie: directorCookie });
   assert.equal(invalidGroup.status, 400);
+
+  const approved = await send(store, `/api/requests/${submittedBody.id}/decision`, {
+    method: "POST",
+    cookie: directorCookie,
+    body: { decision: "approve", note: "Одобрено" },
+  });
+  assert.equal(approved.status, 200, await approved.text());
+  const rejected = await send(store, `/api/requests/${rejectedBody.id}/decision`, {
+    method: "POST",
+    cookie: directorCookie,
+    body: { decision: "reject", note: "Одбиено" },
+  });
+  assert.equal(rejected.status, 200, await rejected.text());
+
+  for (const [role, cookie] of [["main_gate", gateCookie], ["visitation", visitationCookie]]) {
+    const allApproved = await send(store, "/api/requests", { cookie });
+    assert.equal(allApproved.status, 200);
+    const visible = (await allApproved.json()).requests;
+    assert.equal(visible.length, 1, `${role} sees only director-approved requests`);
+    assert.equal(visible[0].applicantId, "000123456");
+    const byIdAndGroup = await send(store,
+      "/api/requests?q=000123456&sourceRole=closed_unit", { cookie });
+    assert.equal((await byIdAndGroup.json()).requests.length, 1,
+      `${role} can search approved requests by ID and source group`);
+    const rejectedSearch = await send(store,
+      "/api/requests?q=009999&sourceRole=closed_unit", { cookie });
+    assert.equal((await rejectedSearch.json()).requests.length, 0,
+      `${role} cannot see rejected requests`);
+  }
+
+  const forwarded = await send(store, `/api/requests/${submittedBody.id}/forward`, {
+    method: "POST",
+    cookie: staffCookie,
+    body: { recipients: ["visitation"] },
+  });
+  assert.equal(forwarded.status, 200, await forwarded.text());
+  for (const [role, cookie] of [["main_gate", gateCookie], ["visitation", visitationCookie]]) {
+    const afterForward = await send(store, "/api/requests?q=test%20applicant", { cookie });
+    assert.equal((await afterForward.json()).requests.length, 1,
+      `${role} continues to see it after forwarding`);
+  }
 
   const invalidVisit = await send(store, "/api/requests", {
     method: "POST",
