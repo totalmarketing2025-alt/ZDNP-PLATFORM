@@ -123,7 +123,26 @@ test("source users submit structured requests and director sees every field", as
   });
   assert.equal(staffLogin.status, 200, await staffLogin.text());
   const staffCookie =
-      "sid=" + /(?:^|;\\s*)sid=([a-f0-9]{64})(?:;|$)/i.exec(staffLogin.headers.get("set-cookie") || "")?.[1];
+      "sid=" + /(?:^|;\s*)sid=([a-f0-9]{64})(?:;|$)/i.exec(staffLogin.headers.get("set-cookie") || "")?.[1];
+
+  const directorCreated = await send(store, "/api/users", {
+    method: "POST",
+    cookie: adminCookie,
+    body: {
+      displayName: "Director",
+      username: "director",
+      role: "director",
+      password: "simulation-director-password-789",
+    },
+  });
+  assert.equal(directorCreated.status, 201, await directorCreated.text());
+  const directorLogin = await send(store, "/api/login", {
+    method: "POST",
+    body: { username: "director", password: "simulation-director-password-789" },
+  });
+  assert.equal(directorLogin.status, 200, await directorLogin.text());
+  const directorCookie =
+      "sid=" + /(?:^|;\s*)sid=([a-f0-9]{64})(?:;|$)/i.exec(directorLogin.headers.get("set-cookie") || "")?.[1];
 
   const payload = {
     requestType: "molba",
@@ -147,7 +166,7 @@ test("source users submit structured requests and director sees every field", as
   const submittedBody = await submitted.json();
   assert.equal(submitted.status, 201, JSON.stringify(submittedBody));
 
-  const listed = await send(store, "/api/requests", { cookie: staffCookie });
+  const listed = await send(store, "/api/requests", { cookie: directorCookie });
   const item = (await listed.json()).requests.find((request) => request.id === submittedBody.id);
   assert.ok(item, "submitted request must appear in the staff user's list");
   assert.equal(item.requestType, "molba");
