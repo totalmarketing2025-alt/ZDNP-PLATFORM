@@ -67,7 +67,7 @@ class _EPodnesociAppState extends State<EPodnesociApp> {
 
   @override
   Widget build(BuildContext context) => MaterialApp(
-        title: 'ZDNP e-ПОДНЕСОЦИ',
+        title: 'е-ПОДНЕСОЦИ · Идризово',
         debugShowCheckedModeBanner: false,
         theme: ThemeData(
           useMaterial3: true,
@@ -187,13 +187,16 @@ class _LoginScreenState extends State<LoginScreen> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          const Icon(Icons.account_balance_outlined,
-                              size: 46, color: Color(0xFF147A70)),
+                          Image.asset(
+                            'assets/epodnesoci-logo.png',
+                            height: 104,
+                            fit: BoxFit.contain,
+                          ),
                           const SizedBox(height: 12),
-                          Text('ZDNP · e-ПОДНЕСОЦИ',
+                          Text('Најава за овластени корисници',
                               textAlign: TextAlign.center,
-                              style: Theme.of(context).textTheme.headlineSmall),
-                          const SizedBox(height: 22),
+                              style: Theme.of(context).textTheme.titleMedium),
+                          const SizedBox(height: 18),
                           TextFormField(
                             controller: username,
                             autocorrect: false,
@@ -1081,7 +1084,14 @@ class _DashboardScreenState extends State<DashboardScreen> {
         '';
     return Scaffold(
       appBar: AppBar(
-        title: const Text('ZDNP · e-ПОДНЕСОЦИ'),
+        title: Row(
+          children: [
+            Image.asset('assets/zdnp-idrizovo-emblem.png',
+                width: 42, height: 42, fit: BoxFit.contain),
+            const SizedBox(width: 10),
+            const Text('Идризово'),
+          ],
+        ),
         actions: [
           IconButton(
             tooltip: 'Промени лозинка',
@@ -1167,7 +1177,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                             : role == 'director'
                                 ? 'Нема барања што чекаат одлука.'
                                 : receiver
-                                    ? 'Нема препратени барања.'
+                                    ? 'Нема одобрени барања.'
                                     : 'Сè уште немаш испратено барања.'),
                       ),
                     )
@@ -1241,6 +1251,11 @@ class _DashboardScreenState extends State<DashboardScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              if (receiver) ...[
+                Text('Преглед и пребарување на одобрените барања од сите одделенија.',
+                    style: Theme.of(context).textTheme.bodyMedium),
+                const SizedBox(height: 12),
+              ],
               TextField(
                 controller: requestSearchController,
                 maxLength: 120,
