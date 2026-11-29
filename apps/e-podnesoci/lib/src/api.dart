@@ -17,7 +17,7 @@ class PortalApi {
   PortalApi({
     String baseUrl = const String.fromEnvironment(
       'ZDNP_API_BASE_URL',
-      defaultValue: 'https://zdnp-e-podnesoci-app-api.workers.dev',
+      defaultValue: 'https://zdnp-e-podnesoci-app-api.totalmarketing2025.workers.dev',
     ),
     FlutterSecureStorage? secureStorage,
   })  : _baseUri = Uri.parse(baseUrl),
@@ -48,7 +48,7 @@ class PortalApi {
         result.response.headers[HttpHeaders.setCookieHeader] ?? const <String>[];
     for (final cookie in cookies) {
       final match =
-          RegExp(r'(?:^|;\\s*)sid=([a-f0-9]{64})(?:;|$)').firstMatch(cookie);
+          RegExp(r'(?:^|;\s*)sid=([a-f0-9]{64})(?:;|$)').firstMatch(cookie);
       if (match != null) {
         _sessionId = match.group(1);
         await _secureStorage.write(key: _sessionKey, value: _sessionId);
