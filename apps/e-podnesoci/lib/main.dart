@@ -448,12 +448,33 @@ class _DashboardScreenState extends State<DashboardScreen> {
                         );
                         if (d.mounted) Navigator.pop(d, true);
                       } catch (e) {
+                        if (e is! ApiException) {
+                          try {
+                            final currentUsers = await widget.api.users();
+                            final alreadyCreated = currentUsers.any((raw) {
+                              final item = Map<String, dynamic>.from(raw as Map);
+                              return item['username']
+                                      ?.toString()
+                                      .toLowerCase() ==
+                                  username.text.trim().toLowerCase();
+                            });
+                            if (alreadyCreated && d.mounted) {
+                              Navigator.pop(d, true);
+                              return;
+                            }
+                          } catch (_) {
+                            // Keep the original failure visible below.
+                          }
+                        }
                         if (d.mounted) {
+                          final detail = e is HttpException
+                              ? e.message
+                              : e.toString();
                           refresh(() {
                             saving = false;
                             submitError = e is ApiException
                                 ? e.message
-                                : 'Грешка во поврзувањето (${e.runtimeType}). Провери ја интернет-врската и обиди се повторно.';
+                                : 'Серверот не потврди дали сметката е креирана ($detail). Провери ја листата на корисници пред повторен обид.';
                           });
                         }
                       }
