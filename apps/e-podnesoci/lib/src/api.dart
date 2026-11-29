@@ -201,12 +201,14 @@ class PortalApi {
     // Avoid reusing a stale socket for the next API operation.
     request.persistentConnection = false;
     request.headers.set(HttpHeaders.acceptHeader, 'application/json');
+    // Set every header before writing the request body: Dart freezes headers once
+    // the body is written, so authenticated POST requests must add the session first.
+    if (useSession && _sessionId != null) {
+      request.headers.set(HttpHeaders.cookieHeader, 'sid=$_sessionId');
+    }
     if (body != null) {
       request.headers.contentType = ContentType.json;
       request.write(jsonEncode(body));
-    }
-    if (useSession && _sessionId != null) {
-      request.headers.set(HttpHeaders.cookieHeader, 'sid=$_sessionId');
     }
 
     final response = await request.close().timeout(const Duration(seconds: 25));
