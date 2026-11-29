@@ -92,10 +92,33 @@ class PortalApi {
   }
 
   Future<void> submitRequest({
-    required String title,
+    required String requestType,
+    required String otherRequestType,
+    required String applicantName,
+    required String applicantId,
+    required String applicantWing,
+    required String rightToRequest,
+    required String reportOrSanction,
+    required String activeBan,
+    required bool oneTimeVisit,
+    required bool noPreviousOneTimeVisit,
+    required String? lastOneTimeVisit,
     required String body,
   }) async {
-    await post('/api/requests', {'title': title, 'body': body});
+    await post('/api/requests', {
+      'requestType': requestType,
+      'otherRequestType': otherRequestType,
+      'applicantName': applicantName,
+      'applicantId': applicantId,
+      'applicantWing': applicantWing,
+      'rightToRequest': rightToRequest,
+      'reportOrSanction': reportOrSanction,
+      'activeBan': activeBan,
+      'oneTimeVisit': oneTimeVisit,
+      'noPreviousOneTimeVisit': noPreviousOneTimeVisit,
+      'lastOneTimeVisit': lastOneTimeVisit,
+      'body': body,
+    });
   }
 
   Future<void> decideRequest({
