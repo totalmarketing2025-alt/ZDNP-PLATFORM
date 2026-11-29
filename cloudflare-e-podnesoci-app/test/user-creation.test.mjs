@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { DatabaseSync } from "node:sqlite";
-import { EPodnesociStore } from "../src/worker.js";
+import { EPodnesociStore, PBKDF2_ITERATIONS } from "../src/worker.js";
 
 class SqlStorage {
   constructor() {
@@ -61,7 +61,11 @@ async function loginAsNgad(store) {
   return "sid=" + sid;
 }
 
-test("NGAD can create a closed-unit account and see it in the user list", async () => {
+test("Worker PBKDF2 cost remains within the Cloudflare WebCrypto ceiling", () => {
+  assert.ok(PBKDF2_ITERATIONS <= 100_000, `Expected at most 100000 iterations, got ${PBKDF2_ITERATIONS}`);
+});
+
+test("NGAD can create a closed-unit account, see it, and the new user can log in", async () => {
   const store = makeStore();
   const cookie = await loginAsNgad(store);
 
@@ -90,6 +94,12 @@ test("NGAD can create a closed-unit account and see it in the user list", async 
     user.role === "closed_unit" &&
     user.enabled === 1
   ));
+
+  const userLogin = await send(store, "/api/login", {
+    method: "POST",
+    body: { username: "test.zatv", password: "simulation-user-password-123" },
+  });
+  assert.equal(userLogin.status, 200, await userLogin.text());
 });
 
 test("duplicate usernames return HTTP 409 and do not escape the Worker error handler", async () => {
