@@ -970,6 +970,7 @@ class _VisitsCalendarState extends State<VisitsCalendar> {
       socket = opened;
       reconnectAttempt = 0;
       if (mounted) setState(() => live = true);
+      refreshVisits();
       socketSubscription = opened.listen((event) {
         try {
           if (event is String && event.contains('visits.changed')) refreshVisits();
