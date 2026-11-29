@@ -78,6 +78,16 @@ export class EPodnesociStore {
       );
       CREATE INDEX IF NOT EXISTS requests_created_by ON requests(created_by, created_at);
       CREATE INDEX IF NOT EXISTS requests_status ON requests(status, created_at);
+      CREATE TABLE IF NOT EXISTS visits (
+        id TEXT PRIMARY KEY, visit_date TEXT NOT NULL,
+        group_number INTEGER, visit_type TEXT NOT NULL,
+        time_text TEXT NOT NULL DEFAULT '', details TEXT NOT NULL DEFAULT '',
+        updated_by TEXT NOT NULL, updated_by_name TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS one_visit_group_slot
+        ON visits(visit_date, group_number) WHERE visit_type='group';
+      CREATE INDEX IF NOT EXISTS visits_by_date ON visits(visit_date, visit_type, group_number);
       CREATE TABLE IF NOT EXISTS audit_events (
         id INTEGER PRIMARY KEY AUTOINCREMENT, actor_id TEXT NOT NULL,
         action TEXT NOT NULL, target_id TEXT, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
@@ -105,6 +115,7 @@ export class EPodnesociStore {
 
       const actor = await this.current(request);
       if (!actor) return json({ error: "unauthorized" }, 401);
+      if (path === "/api/visits/live" && method === "GET") return this.connectVisits(request, actor);
       if (method !== "GET" && method !== "HEAD") {
         const origin = request.headers.get("origin");
         if (origin && origin !== url.origin) return json({ error: "invalid origin" }, 403);
@@ -130,6 +141,10 @@ export class EPodnesociStore {
       if (decision && method === "POST") return this.decideRequest(request, actor, decision[1]);
       const forward = path.match(/^\/api\/requests\/([a-f0-9-]{36})\/forward$/i);
       if (forward && method === "POST") return this.forwardRequest(request, actor, forward[1]);
+      if (path === "/api/visits" && method === "GET") return this.listVisits(url);
+      if (path === "/api/visits" && method === "POST") return this.saveVisit(request, actor);
+      const visitAction = path.match(/^\/api\/visits\/([a-f0-9-]{36})$/i);
+      if (visitAction && method === "DELETE") return this.deleteVisit(actor, visitAction[1]);
       if (path === "/api/analytics" && method === "GET" && actor.role === "admin") {
         const total = this.sql.exec("SELECT COUNT(*) AS total FROM audit_events").toArray()[0]?.total || 0;
         const recent = this.sql.exec("SELECT actor_id AS actorId,action,target_id AS targetId,created_at AS at FROM audit_events ORDER BY id DESC LIMIT 30").toArray();
@@ -306,6 +321,115 @@ export class EPodnesociStore {
     this.sql.exec("UPDATE requests SET status='forwarded',recipient_roles=?,updated_at=?,forwarded_at=? WHERE id=? AND status='approved'", JSON.stringify(recipients), now, now, id);
     this.sql.exec("INSERT INTO audit_events(actor_id,action,target_id) VALUES(?,?,?)", actor.id, "forward-request", id);
     return json({ ok: true, recipients });
+  }
+
+  async connectVisits(request, actor) {
+    if ((request.headers.get("Upgrade") || "").toLowerCase() !== "websocket") {
+      return json({ error: "WebSocket upgrade required." }, 426);
+    }
+    const pair = new WebSocketPair();
+    const [client, server] = Object.values(pair);
+    server.serializeAttachment({ userId: actor.id });
+    this.ctx.acceptWebSocket(server, ["visits"]);
+    return new Response(null, { status: 101, webSocket: client });
+  }
+
+  listVisits(url) {
+    const from = url.searchParams.get("from") || "";
+    const to = url.searchParams.get("to") || "";
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to)) {
+      return json({ error: "Периодот на календарот не е валиден." }, 400);
+    }
+    const start = Date.parse(from + "T00:00:00Z");
+    const end = Date.parse(to + "T00:00:00Z");
+    if (!Number.isFinite(start) || !Number.isFinite(end) || end < start || end - start > 31 * 86400000) {
+      return json({ error: "Избери календарски период до 32 дена." }, 400);
+    }
+    const visits = this.sql.exec(
+      "SELECT id,visit_date AS date,group_number AS groupNumber,visit_type AS type,time_text AS time,details,updated_by_name AS updatedBy,updated_at AS updatedAt FROM visits WHERE visit_date>=? AND visit_date<=? ORDER BY visit_date,CASE WHEN visit_type='group' THEN 0 ELSE 1 END,group_number,time_text",
+      from, to,
+    ).toArray();
+    return json({ visits });
+  }
+
+  async saveVisit(request, actor) {
+    const body = await readJson(request);
+    const date = typeof body?.date === "string" ? body.date : "";
+    const type = body?.type;
+    const groupNumber = body?.groupNumber == null ? null : Number(body.groupNumber);
+    const time = cleanText(body?.time, 40);
+    const details = cleanText(body?.details, 1200);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(Date.parse(date + "T00:00:00Z")) || new Date(date + "T00:00:00Z").toISOString().slice(0, 10) !== date) {
+      return json({ error: "Датумот не е валиден." }, 400);
+    }
+    const weekday = new Date(date + "T00:00:00Z").getUTCDay();
+    const maxGroup = weekday === 0 || weekday === 6 ? 3 : 1;
+    if (type === "group") {
+      if (!Number.isInteger(groupNumber) || groupNumber < 1 || groupNumber > maxGroup) {
+        return json({ error: weekday === 0 || weekday === 6 ? "За сабота и недела се дозволени три групи." : "Од понеделник до петок е дозволена една група." }, 400);
+      }
+    } else if (type === "free_viewing" && groupNumber === null) {
+      const count = this.sql.exec("SELECT COUNT(*) AS count FROM visits WHERE visit_date=? AND visit_type='free_viewing'", date).toArray()[0]?.count || 0;
+      if (!body?.id && Number(count) >= 20) return json({ error: "Достигнат е дневниот лимит за слободни видувања." }, 400);
+    } else {
+      return json({ error: "Избраниот тип на посета не е валиден." }, 400);
+    }
+    const existing = body?.id
+      ? this.sql.exec("SELECT * FROM visits WHERE id=?", cleanText(body.id, 36)).toArray()[0]
+      : type === "group"
+        ? this.sql.exec("SELECT * FROM visits WHERE visit_date=? AND group_number=? AND visit_type='group'", date, groupNumber).toArray()[0]
+        : null;
+    if (body?.id && !existing) return json({ error: "Посетата не е пронајдена." }, 404);
+    const id = existing?.id || crypto.randomUUID();
+    if (existing && (existing.visit_type !== type || existing.visit_date !== date || Number(existing.group_number) !== Number(groupNumber))) {
+      return json({ error: "Датумот и групата на постојната посета не може да се менуваат. Избриши ја и додади нова." }, 400);
+    }
+    const now = new Date().toISOString();
+    const actorName = actor.display_name || actor.username;
+    if (type === "group") {
+      if (existing) {
+        this.sql.exec("UPDATE visits SET time_text=?,details=?,updated_by=?,updated_by_name=?,updated_at=? WHERE id=?", time, details, actor.id, actorName, now, id);
+      } else {
+        this.sql.exec("INSERT INTO visits(id,visit_date,group_number,visit_type,time_text,details,updated_by,updated_by_name,updated_at) VALUES(?,?,?,'group',?,?,?,?,?)", id, date, groupNumber, time, details, actor.id, actorName, now);
+      }
+    } else {
+      if (existing) {
+        this.sql.exec("UPDATE visits SET time_text=?,details=?,updated_by=?,updated_by_name=?,updated_at=? WHERE id=?", time, details, actor.id, actorName, now, id);
+      } else {
+        this.sql.exec("INSERT INTO visits(id,visit_date,group_number,visit_type,time_text,details,updated_by,updated_by_name,updated_at) VALUES(?,?,NULL,'free_viewing',?,?,?,?,?)", id, date, time, details, actor.id, actorName, now);
+      }
+    }
+    this.sql.exec("INSERT INTO audit_events(actor_id,action,target_id) VALUES(?,?,?)", actor.id, "save-visit", id);
+    this.broadcastVisits({ type: "visits.changed", id, date, changedAt: now });
+    return json({ id, date, type, groupNumber, time, details, updatedBy: actorName, updatedAt: now }, existing ? 200 : 201);
+  }
+
+  deleteVisit(actor, id) {
+    const existing = this.sql.exec("SELECT id,visit_date AS date FROM visits WHERE id=?", id).toArray()[0];
+    if (!existing) return json({ error: "Посетата не е пронајдена." }, 404);
+    this.sql.exec("DELETE FROM visits WHERE id=?", id);
+    this.sql.exec("INSERT INTO audit_events(actor_id,action,target_id) VALUES(?,?,?)", actor.id, "delete-visit", id);
+    this.broadcastVisits({ type: "visits.changed", id, date: existing.date, deleted: true, changedAt: new Date().toISOString() });
+    return json({ ok: true });
+  }
+
+  broadcastVisits(event) {
+    const payload = JSON.stringify(event);
+    for (const socket of this.ctx.getWebSockets("visits")) {
+      try { socket.send(payload); } catch { try { socket.close(1011, "broadcast failed"); } catch {} }
+    }
+  }
+
+  webSocketMessage(socket, message) {
+    if (message === "ping") socket.send("pong");
+  }
+
+  webSocketClose(socket) {
+    try { socket.close(); } catch {}
+  }
+
+  webSocketError(socket) {
+    try { socket.close(1011, "socket error"); } catch {}
   }
 }
 

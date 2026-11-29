@@ -116,6 +116,43 @@ class PortalApi {
     await post('/api/requests/$id/forward', {'recipients': recipients});
   }
 
+  Future<List<dynamic>> visits({required String from, required String to}) async {
+    final result = await get('/api/visits?from=$from&to=$to');
+    return result['visits'] as List<dynamic>? ?? const [];
+  }
+
+  Future<void> saveVisit({
+    String? id,
+    required String date,
+    required String type,
+    int? groupNumber,
+    required String time,
+    required String details,
+  }) async {
+    await post('/api/visits', {
+      if (id != null) 'id': id,
+      'date': date,
+      'type': type,
+      if (groupNumber != null) 'groupNumber': groupNumber,
+      'time': time,
+      'details': details,
+    });
+  }
+
+  Future<void> deleteVisit(String id) async {
+    await _send('/api/visits/$id', method: 'DELETE', body: const {});
+  }
+
+  Future<WebSocket> connectVisitsLive() async {
+    if (_sessionId == null) throw const ApiException('Сесијата е истечена.');
+    final uri = _baseUri.resolve('/api/visits/live').replace(
+      scheme: _baseUri.scheme == 'https' ? 'wss' : 'ws',
+    );
+    return WebSocket.connect(uri.toString(), headers: {
+      HttpHeaders.cookieHeader: 'sid=$_sessionId',
+    }).timeout(const Duration(seconds: 12));
+  }
+
   Future<Map<String, dynamic>> get(String path) async =>
       (await _send(path)).body;
 

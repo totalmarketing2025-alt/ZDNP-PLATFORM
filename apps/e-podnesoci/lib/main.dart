@@ -1,3 +1,6 @@
+import 'dart:async';
+import 'dart:io';
+
 import 'package:material_ui/material_ui.dart';
 import 'src/api.dart';
 
@@ -721,6 +724,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   ),
                 ),
                 const SizedBox(height: 12),
+                VisitsCalendar(api: widget.api),
+                const SizedBox(height: 12),
                 if (admin || source)
                   Align(
                     alignment: Alignment.centerRight,
@@ -894,6 +899,323 @@ class _DashboardScreenState extends State<DashboardScreen> {
         ]),
       ),
     );
+  }
+}
+
+class VisitsCalendar extends StatefulWidget {
+  const VisitsCalendar({required this.api, super.key});
+  final PortalApi api;
+
+  @override
+  State<VisitsCalendar> createState() => _VisitsCalendarState();
+}
+
+class _VisitsCalendarState extends State<VisitsCalendar> {
+  static const weekdays = [
+    'Понеделник', 'Вторник', 'Среда', 'Четврток', 'Петок', 'Сабота', 'Недела'
+  ];
+  static const months = [
+    'јануари', 'февруари', 'март', 'април', 'мај', 'јуни',
+    'јули', 'август', 'септември', 'октомври', 'ноември', 'декември'
+  ];
+
+  late DateTime weekStart;
+  List<dynamic> visits = const [];
+  bool loadingVisits = true;
+  bool live = false;
+  String? visitsError;
+  WebSocket? socket;
+  StreamSubscription<dynamic>? socketSubscription;
+  Timer? reconnectTimer;
+  int reconnectAttempt = 0;
+  bool disposed = false;
+
+  @override
+  void initState() {
+    super.initState();
+    final today = DateTime.now();
+    weekStart = DateTime(today.year, today.month, today.day - (today.weekday - 1));
+    refreshVisits();
+    connectLive();
+  }
+
+  String dateKey(DateTime date) =>
+      '${date.year.toString().padLeft(4, '0')}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}';
+
+  String formatDate(DateTime date) =>
+      '${date.day.toString().padLeft(2, '0')}.${date.month.toString().padLeft(2, '0')}.${date.year}';
+
+  String weekLabel() {
+    final end = weekStart.add(const Duration(days: 6));
+    return '${formatDate(weekStart)} – ${formatDate(end)}';
+  }
+
+  Future<void> refreshVisits() async {
+    if (mounted) setState(() { loadingVisits = true; visitsError = null; });
+    try {
+      final result = await widget.api.visits(
+        from: dateKey(weekStart),
+        to: dateKey(weekStart.add(const Duration(days: 6))),
+      );
+      if (mounted) setState(() => visits = result);
+    } on ApiException catch (e) {
+      if (mounted) setState(() => visitsError = e.message);
+    } catch (_) {
+      if (mounted) setState(() => visitsError = 'Не можам да го вчитам календарот.');
+    } finally {
+      if (mounted) setState(() => loadingVisits = false);
+    }
+  }
+
+  Future<void> connectLive() async {
+    if (disposed) return;
+    try {
+      final opened = await widget.api.connectVisitsLive();
+      if (disposed) { await opened.close(); return; }
+      socket = opened;
+      reconnectAttempt = 0;
+      if (mounted) setState(() => live = true);
+      socketSubscription = opened.listen((event) {
+        try {
+          if (event is String && event.contains('visits.changed')) refreshVisits();
+        } catch (_) {}
+      }, onDone: reconnectLive, onError: (_) => reconnectLive());
+    } catch (_) {
+      reconnectLive();
+    }
+  }
+
+  void reconnectLive() {
+    if (disposed) return;
+    socket = null;
+    if (mounted) setState(() => live = false);
+    reconnectTimer?.cancel();
+    final seconds = [2, 4, 8, 15, 30][reconnectAttempt.clamp(0, 4).toInt()];
+    reconnectAttempt += 1;
+    reconnectTimer = Timer(Duration(seconds: seconds), connectLive);
+  }
+
+  List<Map<String, dynamic>> dayVisits(DateTime date) => visits
+      .whereType<Map>()
+      .map((item) => Map<String, dynamic>.from(item))
+      .where((item) => item['date'] == dateKey(date))
+      .toList();
+
+  Map<String, dynamic>? groupEntry(List<Map<String, dynamic>> items, int group) {
+    for (final item in items) {
+      if (item['type'] == 'group' && item['groupNumber'] == group) return item;
+    }
+    return null;
+  }
+
+  Future<void> editVisit({
+    required DateTime date,
+    required String type,
+    int? groupNumber,
+    Map<String, dynamic>? item,
+  }) async {
+    final time = TextEditingController(text: item?['time']?.toString() ?? '');
+    final details = TextEditingController(text: item?['details']?.toString() ?? '');
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(type == 'free_viewing'
+            ? item == null ? 'Додај слободно видување' : 'Уреди слободно видување'
+            : item == null ? 'Распоред за група $groupNumber' : 'Уреди група $groupNumber'),
+        content: SizedBox(
+          width: 440,
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            Align(alignment: Alignment.centerLeft, child: Text(formatDate(date))),
+            const SizedBox(height: 12),
+            TextField(
+              controller: time,
+              decoration: const InputDecoration(
+                labelText: 'Време (по избор)',
+                hintText: 'пример: 10:00–11:00',
+                border: OutlineInputBorder(),
+              ),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: details,
+              minLines: 2,
+              maxLines: 5,
+              maxLength: 1200,
+              decoration: const InputDecoration(
+                labelText: 'Опис / забелешка',
+                alignLabelWithHint: true,
+                border: OutlineInputBorder(),
+              ),
+            ),
+          ]),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('Откажи')),
+          FilledButton(
+            onPressed: () async {
+              try {
+                await widget.api.saveVisit(
+                  id: item?['id']?.toString(),
+                  date: dateKey(date),
+                  type: type,
+                  groupNumber: groupNumber,
+                  time: time.text.trim(),
+                  details: details.text.trim(),
+                );
+                if (dialogContext.mounted) Navigator.pop(dialogContext, true);
+              } on ApiException catch (e) {
+                if (dialogContext.mounted) {
+                  ScaffoldMessenger.of(dialogContext).showSnackBar(SnackBar(content: Text(e.message)));
+                }
+              }
+            },
+            child: const Text('Зачувај'),
+          ),
+        ],
+      ),
+    );
+    time.dispose();
+    details.dispose();
+    if (saved == true) await refreshVisits();
+  }
+
+  Future<void> removeVisit(Map<String, dynamic> item) async {
+    final yes = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Избриши ја посетата?'),
+        content: const Text('Оваа промена веднаш ќе се прикаже кај сите корисници.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('Откажи')),
+          FilledButton(onPressed: () => Navigator.pop(dialogContext, true), child: const Text('Избриши')),
+        ],
+      ),
+    );
+    if (yes != true) return;
+    try {
+      await widget.api.deleteVisit(item['id'].toString());
+      await refreshVisits();
+    } on ApiException catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+    }
+  }
+
+  Widget visitRow(DateTime date, String type, int? groupNumber, Map<String, dynamic>? item) {
+    final free = type == 'free_viewing';
+    final title = free ? 'Слободно видување' : 'Група $groupNumber';
+    final subtitle = item == null
+        ? free ? 'Нема внесено слободно видување' : 'Нема внесен распоред'
+        : [
+            if ((item['time']?.toString() ?? '').isNotEmpty) item['time'].toString(),
+            if ((item['details']?.toString() ?? '').isNotEmpty) item['details'].toString(),
+            'Изменил/а: ${item['updatedBy'] ?? 'корисник'}',
+          ].join(' · ');
+    return Card(
+      margin: const EdgeInsets.only(top: 6),
+      child: ListTile(
+        dense: true,
+        leading: Icon(free ? Icons.event_available_outlined : Icons.groups_outlined,
+            color: free ? const Color(0xFFB36A00) : const Color(0xFF147A70)),
+        title: Text(title),
+        subtitle: Text(subtitle),
+        trailing: Wrap(mainAxisSize: MainAxisSize.min, children: [
+          IconButton(
+            tooltip: item == null ? 'Додај распоред' : 'Уреди',
+            onPressed: () => editVisit(date: date, type: type, groupNumber: groupNumber, item: item),
+            icon: Icon(item == null ? Icons.add_circle_outline : Icons.edit_outlined),
+          ),
+          if (item != null)
+            IconButton(
+              tooltip: 'Избриши',
+              onPressed: () => removeVisit(item),
+              icon: const Icon(Icons.delete_outline, color: Color(0xFFB3261E)),
+            ),
+        ]),
+      ),
+    );
+  }
+
+  Widget dayCard(DateTime date) {
+    final entries = dayVisits(date);
+    final dayIndex = date.weekday - 1;
+    final maxGroup = date.weekday >= 6 ? 3 : 1;
+    final groups = entries.where((v) => v['type'] == 'group').toList();
+    final free = entries.where((v) => v['type'] == 'free_viewing').toList();
+    return Card(
+      margin: const EdgeInsets.only(bottom: 10),
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(children: [
+            Expanded(child: Text('${weekdays[dayIndex]} · ${formatDate(date)}',
+                style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700))),
+          ]),
+          for (var group = 1; group <= maxGroup; group++)
+            visitRow(date, 'group', group, groupEntry(groups, group)),
+          Padding(
+            padding: const EdgeInsets.only(top: 10, left: 4),
+            child: Row(children: [
+              const Expanded(child: Text('Слободни видувања', style: TextStyle(fontWeight: FontWeight.w700, color: Color(0xFF8A5A00)))),
+              TextButton.icon(
+                onPressed: () => editVisit(date: date, type: 'free_viewing'),
+                icon: const Icon(Icons.add, size: 18),
+                label: const Text('Додај'),
+              ),
+            ]),
+          ),
+          if (free.isEmpty)
+            const Padding(
+              padding: EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+              child: Text('Нема внесено слободно видување за овој ден.', style: TextStyle(color: Color(0xFF637184))),
+            )
+          else
+            for (final item in free) visitRow(date, 'free_viewing', null, item),
+        ]),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => Card(
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Row(children: [
+              const Icon(Icons.calendar_month_outlined, color: Color(0xFF147A70)),
+              const SizedBox(width: 8),
+              Expanded(child: Text('Календар на посети', style: Theme.of(context).textTheme.titleLarge)),
+              Icon(live ? Icons.cloud_done_outlined : Icons.cloud_off_outlined,
+                  color: live ? const Color(0xFF16804A) : const Color(0xFF8A5A00)),
+              const SizedBox(width: 4),
+              Text(live ? 'Во живо' : 'Се поврзува…', style: Theme.of(context).textTheme.bodySmall),
+            ]),
+            const SizedBox(height: 8),
+            Row(children: [
+              IconButton(onPressed: () { setState(() => weekStart = weekStart.subtract(const Duration(days: 7))); refreshVisits(); }, icon: const Icon(Icons.chevron_left)),
+              Expanded(child: Text(weekLabel(), textAlign: TextAlign.center, style: Theme.of(context).textTheme.titleSmall)),
+              IconButton(onPressed: () { setState(() => weekStart = weekStart.add(const Duration(days: 7))); refreshVisits(); }, icon: const Icon(Icons.chevron_right)),
+              IconButton(tooltip: 'Оваа недела', onPressed: () { final now = DateTime.now(); setState(() => weekStart = DateTime(now.year, now.month, now.day - now.weekday + 1)); refreshVisits(); }, icon: const Icon(Icons.today_outlined)),
+            ]),
+            const Text('Понеделник–петок: 1 група · Сабота и недела: по 3 групи. Слободните видувања се внесуваат одделно.',
+                style: TextStyle(color: Color(0xFF637184))),
+            const SizedBox(height: 10),
+            if (loadingVisits && visits.isEmpty)
+              const Center(child: Padding(padding: EdgeInsets.all(16), child: CircularProgressIndicator()))
+            else if (visitsError != null && visits.isEmpty)
+              ListTile(title: Text(visitsError!), trailing: IconButton(onPressed: refreshVisits, icon: const Icon(Icons.refresh)))
+            else
+              for (var day = 0; day < 7; day++) dayCard(weekStart.add(Duration(days: day))),
+          ]),
+        ),
+      );
+
+  @override
+  void dispose() {
+    disposed = true;
+    reconnectTimer?.cancel();
+    socketSubscription?.cancel();
+    socket?.close();
+    super.dispose();
   }
 }
 
