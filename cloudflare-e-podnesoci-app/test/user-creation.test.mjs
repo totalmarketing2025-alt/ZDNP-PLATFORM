@@ -102,6 +102,78 @@ test("NGAD can create a closed-unit account, see it, and the new user can log in
   assert.equal(userLogin.status, 200, await userLogin.text());
 });
 
+
+test("source users submit structured requests and director sees every field", async () => {
+  const store = makeStore();
+  const adminCookie = await loginAsNgad(store);
+  const createdUser = await send(store, "/api/users", {
+    method: "POST",
+    cookie: adminCookie,
+    body: {
+      displayName: "Caseworker",
+      username: "caseworker",
+      role: "closed_unit",
+      password: "simulation-user-password-456",
+    },
+  });
+  assert.equal(createdUser.status, 201, await createdUser.text());
+  const staffLogin = await send(store, "/api/login", {
+    method: "POST",
+    body: { username: "caseworker", password: "simulation-user-password-456" },
+  });
+  assert.equal(staffLogin.status, 200, await staffLogin.text());
+  const staffCookie =
+      "sid=" + /(?:^|;\\s*)sid=([a-f0-9]{64})(?:;|$)/i.exec(staffLogin.headers.get("set-cookie") || "")?.[1];
+
+  const payload = {
+    requestType: "molba",
+    otherRequestType: "",
+    applicantName: "Test Applicant",
+    applicantId: "000123456",
+    applicantWing: "Крило А",
+    rightToRequest: "yes",
+    reportOrSanction: "no",
+    activeBan: "unknown",
+    oneTimeVisit: true,
+    noPreviousOneTimeVisit: false,
+    lastOneTimeVisit: "2026-11-20",
+    body: "Ова е доволно долго образложение за симулацискиот тест.",
+  };
+  const submitted = await send(store, "/api/requests", {
+    method: "POST",
+    cookie: staffCookie,
+    body: payload,
+  });
+  const submittedBody = await submitted.json();
+  assert.equal(submitted.status, 201, JSON.stringify(submittedBody));
+
+  const listed = await send(store, "/api/requests", { cookie: staffCookie });
+  const item = (await listed.json()).requests.find((request) => request.id === submittedBody.id);
+  assert.ok(item, "submitted request must appear in the staff user's list");
+  assert.equal(item.requestType, "molba");
+  assert.equal(item.applicantId, "000123456", "leading zeroes must be preserved");
+  assert.equal(item.applicantWing, "Крило А");
+  assert.equal(item.rightToRequest, "yes");
+  assert.equal(item.reportOrSanction, "no");
+  assert.equal(item.activeBan, "unknown");
+  assert.equal(item.oneTimeVisit, true);
+  assert.equal(item.lastOneTimeVisit, "2026-11-20");
+
+  const invalidVisit = await send(store, "/api/requests", {
+    method: "POST",
+    cookie: staffCookie,
+    body: { ...payload, applicantId: "123", oneTimeVisit: true, noPreviousOneTimeVisit: false, lastOneTimeVisit: null },
+  });
+  assert.equal(invalidVisit.status, 400, await invalidVisit.text());
+
+  const invalidOther = await send(store, "/api/requests", {
+    method: "POST",
+    cookie: staffCookie,
+    body: { ...payload, applicantId: "123", requestType: "other", otherRequestType: "" },
+  });
+  assert.equal(invalidOther.status, 400, await invalidOther.text());
+});
+
 test("duplicate usernames return HTTP 409 and do not escape the Worker error handler", async () => {
   const store = makeStore();
   const cookie = await loginAsNgad(store);
