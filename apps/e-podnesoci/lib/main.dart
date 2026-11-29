@@ -96,6 +96,43 @@ class _EPodnesociAppState extends State<EPodnesociApp> {
       );
 }
 
+class PasswordTextFormField extends StatefulWidget {
+  const PasswordTextFormField({
+    required this.controller,
+    required this.decoration,
+    this.validator,
+    this.onFieldSubmitted,
+    super.key,
+  });
+
+  final TextEditingController controller;
+  final InputDecoration decoration;
+  final FormFieldValidator<String>? validator;
+  final ValueChanged<String>? onFieldSubmitted;
+
+  @override
+  State<PasswordTextFormField> createState() => _PasswordTextFormFieldState();
+}
+
+class _PasswordTextFormFieldState extends State<PasswordTextFormField> {
+  bool visible = false;
+
+  @override
+  Widget build(BuildContext context) => TextFormField(
+        controller: widget.controller,
+        obscureText: !visible,
+        onFieldSubmitted: widget.onFieldSubmitted,
+        validator: widget.validator,
+        decoration: widget.decoration.copyWith(
+          suffixIcon: IconButton(
+            tooltip: visible ? 'Сокри лозинка' : 'Прикажи лозинка',
+            onPressed: () => setState(() => visible = !visible),
+            icon: Icon(visible ? Icons.visibility_off : Icons.visibility),
+          ),
+        ),
+      );
+}
+
 class LoginScreen extends StatefulWidget {
   const LoginScreen({required this.onLogin, super.key});
   final Future<void> Function(String, String) onLogin;
@@ -171,9 +208,8 @@ class _LoginScreenState extends State<LoginScreen> {
                                 : null,
                           ),
                           const SizedBox(height: 12),
-                          TextFormField(
+                          PasswordTextFormField(
                             controller: password,
-                            obscureText: true,
                             onFieldSubmitted: (_) => submit(),
                             decoration: const InputDecoration(
                               labelText: 'Лозинка',
@@ -286,9 +322,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
           child: SizedBox(
             width: 380,
             child: Column(mainAxisSize: MainAxisSize.min, children: [
-              TextFormField(
+              PasswordTextFormField(
                 controller: old,
-                obscureText: true,
                 decoration: const InputDecoration(
                   labelText: 'Тековна лозинка',
                   border: OutlineInputBorder(),
@@ -298,9 +333,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     : null,
               ),
               const SizedBox(height: 12),
-              TextFormField(
+              PasswordTextFormField(
                 controller: next,
-                obscureText: true,
                 decoration: const InputDecoration(
                   labelText: 'Нова лозинка (12+ знаци)',
                   border: OutlineInputBorder(),
@@ -398,9 +432,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     },
                   ),
                   const SizedBox(height: 10),
-                  TextFormField(
+                  PasswordTextFormField(
                     controller: password,
-                    obscureText: true,
                     decoration: const InputDecoration(
                       labelText: 'Почетна лозинка (12+ знаци)',
                       border: OutlineInputBorder(),
@@ -517,9 +550,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
           key: form,
           child: SizedBox(
             width: 380,
-            child: TextFormField(
+            child: PasswordTextFormField(
               controller: value,
-              obscureText: true,
               decoration: const InputDecoration(
                 labelText: 'Привремена лозинка (12+ знаци)',
                 border: OutlineInputBorder(),
