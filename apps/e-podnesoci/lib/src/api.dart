@@ -197,6 +197,9 @@ class PortalApi {
       throw const ApiException('API адресата мора да користи HTTPS.');
     }
     final request = await _client.openUrl(method, uri);
+    // Cloudflare may close idle keep-alive connections while the user fills a form.
+    // Avoid reusing a stale socket for the next API operation.
+    request.persistentConnection = false;
     request.headers.set(HttpHeaders.acceptHeader, 'application/json');
     if (body != null) {
       request.headers.contentType = ContentType.json;
