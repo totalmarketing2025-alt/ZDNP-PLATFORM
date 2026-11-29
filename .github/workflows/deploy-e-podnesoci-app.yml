@@ -41,6 +41,8 @@ jobs:
         run: npm install --no-audit --no-fund
       - name: Check Worker source
         run: npm run check
+      - name: Run simulated Worker user-creation tests
+        run: npm test
       - name: Deploy isolated API Worker
         id: deploy
         shell: bash
