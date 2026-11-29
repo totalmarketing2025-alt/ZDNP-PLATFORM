@@ -53,12 +53,12 @@ async function signature(secret, message) {
 async function createSessionId(env) {
   const expires = Math.floor(Date.now() / 1000) + SESSION_SECONDS;
   const expiresHex = expires.toString(16).padStart(8, "0");
-  const mac = await signature(env.NGAD_RECOVERY_TOKEN, "zdnp-e-podnesoci-app|NGAD|" + expiresHex);
+  const mac = await signature(env.SESSION_SIGNING_KEY, "zdnp-e-podnesoci-app|NGAD|" + expiresHex);
   return expiresHex + hex(mac.slice(0, 28));
 }
 
 async function authenticated(request, env) {
-  if (!env.NGAD_RECOVERY_TOKEN) return false;
+  if (!env.SESSION_SIGNING_KEY) return false;
   const cookie = request.headers.get("cookie") || "";
   const match = /(?:^|;\s*)sid=([a-f0-9]{64})(?:;|$)/i.exec(cookie);
   if (!match) return false;
@@ -67,7 +67,7 @@ async function authenticated(request, env) {
   const expires = Number.parseInt(expiresHex, 16);
   const now = Math.floor(Date.now() / 1000);
   if (!Number.isFinite(expires) || expires <= now || expires > now + SESSION_SECONDS + 60) return false;
-  const expected = await signature(env.NGAD_RECOVERY_TOKEN, "zdnp-e-podnesoci-app|NGAD|" + expiresHex);
+  const expected = await signature(env.SESSION_SIGNING_KEY, "zdnp-e-podnesoci-app|NGAD|" + expiresHex);
   return constantTimeEqual(token.slice(8), hex(expected.slice(0, 28)));
 }
 
@@ -97,7 +97,7 @@ export default {
       if (!body || typeof body.username !== "string" || typeof body.password !== "string") {
         return json({ error: "invalid credentials" }, 401);
       }
-      if (!env.NGAD_LOGIN_PASSWORD || !env.NGAD_RECOVERY_TOKEN) {
+      if (!env.NGAD_LOGIN_PASSWORD || !env.SESSION_SIGNING_KEY) {
         return json({ error: "NGAD sign-in is not configured on the isolated app service" }, 503);
       }
       const validUser = body.username.trim().toUpperCase() === "NGAD";
@@ -142,10 +142,7 @@ export default {
     }
 
     if (path === "/api/admin/recover-ngad" && method === "POST") {
-      if (!env.NGAD_RECOVERY_TOKEN || !constantTimeEqual(request.headers.get("x-recovery-token") || "", env.NGAD_RECOVERY_TOKEN)) {
-        return json({ error: "recovery unavailable" }, 404);
-      }
-      return json({ error: "Постави нова вредност во GitHub Secret NGAD_LOGIN_PASSWORD и повторно пушти го одвоениот API." }, 409);
+      return json({ error: "Во оваа презентациска верзија обновата се прави преку GitHub Secret NGAD_LOGIN_PASSWORD." }, 409);
     }
 
     return json({ error: "not found" }, 404);
