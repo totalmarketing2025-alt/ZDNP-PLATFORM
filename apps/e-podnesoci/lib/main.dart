@@ -607,68 +607,323 @@ class _DashboardScreenState extends State<DashboardScreen> {
   }
 
   Future<void> newRequest() async {
-    final title = TextEditingController();
-    final body = TextEditingController();
+    final applicantName = TextEditingController();
+    final applicantId = TextEditingController();
+    final applicantWing = TextEditingController();
+    final otherRequestType = TextEditingController();
+    final notes = TextEditingController();
     final form = GlobalKey<FormState>();
+    String requestType = 'molba';
+    String rightToRequest = 'unknown';
+    String reportOrSanction = 'unknown';
+    String activeBan = 'unknown';
+    bool oneTimeVisit = false;
+    bool noPreviousOneTimeVisit = false;
+    bool saving = false;
+    DateTime? lastOneTimeVisit;
+    String? visitDateError;
+    String? submitError;
+
+    Widget answerField(
+      String label,
+      String value,
+      ValueChanged<String?> onChanged,
+    ) =>
+        DropdownButtonFormField<String>(
+          initialValue: value,
+          decoration: InputDecoration(
+            labelText: label,
+            border: const OutlineInputBorder(),
+          ),
+          items: const [
+            DropdownMenuItem(value: 'yes', child: Text('Да')),
+            DropdownMenuItem(value: 'no', child: Text('Не')),
+            DropdownMenuItem(value: 'unknown', child: Text('Не е проверено')),
+          ],
+          onChanged: onChanged,
+        );
+
+    String dateLabel(DateTime value) =>
+        '${value.day.toString().padLeft(2, '0')}.${value.month.toString().padLeft(2, '0')}.${value.year}';
+
     final sent = await showDialog<bool>(
       context: context,
-      builder: (d) => AlertDialog(
-        title: const Text('Барање до директорот'),
-        content: Form(
-          key: form,
-          child: SingleChildScrollView(
-            child: SizedBox(
-              width: 440,
-              child: Column(mainAxisSize: MainAxisSize.min, children: [
-                TextFormField(
-                  controller: title,
-                  decoration: const InputDecoration(
-                      labelText: 'Наслов', border: OutlineInputBorder()),
-                  validator: (v) =>
-                      v == null || v.trim().length < 3 ? 'Внеси наслов.' : null,
-                ),
-                const SizedBox(height: 10),
-                TextFormField(
-                  controller: body,
-                  minLines: 4,
-                  maxLines: 8,
-                  decoration: const InputDecoration(
-                    labelText: 'Образложение',
-                    alignLabelWithHint: true,
-                    border: OutlineInputBorder(),
+      builder: (d) => StatefulBuilder(
+        builder: (context, refresh) => AlertDialog(
+          title: const Text('Ново барање до директорот'),
+          content: Form(
+            key: form,
+            child: SingleChildScrollView(
+              child: SizedBox(
+                width: 480,
+                child: Column(mainAxisSize: MainAxisSize.min, children: [
+                  DropdownButtonFormField<String>(
+                    initialValue: requestType,
+                    decoration: const InputDecoration(
+                      labelText: 'Вид на поднесок',
+                      border: OutlineInputBorder(),
+                    ),
+                    items: const [
+                      DropdownMenuItem(value: 'molba', child: Text('Молба')),
+                      DropdownMenuItem(value: 'baranje', child: Text('Барање')),
+                      DropdownMenuItem(value: 'other', child: Text('Друго барање')),
+                    ],
+                    onChanged: (value) => refresh(() {
+                      requestType = value ?? 'molba';
+                      submitError = null;
+                    }),
                   ),
-                  validator: (v) => v == null || v.trim().length < 10
-                      ? 'Внеси образложение.'
-                      : null,
-                ),
-              ]),
+                  if (requestType == 'other') ...[
+                    const SizedBox(height: 10),
+                    TextFormField(
+                      controller: otherRequestType,
+                      decoration: const InputDecoration(
+                        labelText: 'Назив на барањето',
+                        border: OutlineInputBorder(),
+                      ),
+                      validator: (value) => requestType == 'other' &&
+                              (value == null || value.trim().length < 2)
+                          ? 'Внеси го називот.'
+                          : null,
+                    ),
+                  ],
+                  const SizedBox(height: 10),
+                  TextFormField(
+                    controller: applicantName,
+                    textCapitalization: TextCapitalization.words,
+                    decoration: const InputDecoration(
+                      labelText: 'Име и презиме на подносителот',
+                      border: OutlineInputBorder(),
+                    ),
+                    validator: (value) => value == null ||
+                            value.trim().length < 3
+                        ? 'Внеси име и презиме.'
+                        : null,
+                  ),
+                  const SizedBox(height: 10),
+                  TextFormField(
+                    controller: applicantId,
+                    keyboardType: TextInputType.number,
+                    decoration: const InputDecoration(
+                      labelText: 'ID број на подносителот',
+                      border: OutlineInputBorder(),
+                    ),
+                    validator: (value) => value == null ||
+                            !RegExp(r'^\d{1,32}$').hasMatch(value.trim())
+                        ? 'Внеси ID број составен од цифри.'
+                        : null,
+                  ),
+                  const SizedBox(height: 10),
+                  TextFormField(
+                    controller: applicantWing,
+                    decoration: const InputDecoration(
+                      labelText: 'Крило / одделение каде што престојува',
+                      border: OutlineInputBorder(),
+                    ),
+                    validator: (value) => value == null ||
+                            value.trim().isEmpty
+                        ? 'Внеси крило или одделение.'
+                        : null,
+                  ),
+                  const SizedBox(height: 14),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: Text(
+                      'Прашалник',
+                      style: Theme.of(context).textTheme.titleMedium,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  answerField(
+                    'Дали има право на ова барање?',
+                    rightToRequest,
+                    (value) => refresh(
+                        () => rightToRequest = value ?? 'unknown'),
+                  ),
+                  const SizedBox(height: 10),
+                  answerField(
+                    'Дали е под рапорт или санкција?',
+                    reportOrSanction,
+                    (value) => refresh(
+                        () => reportOrSanction = value ?? 'unknown'),
+                  ),
+                  const SizedBox(height: 10),
+                  answerField(
+                    'Дали има активни забрани?',
+                    activeBan,
+                    (value) =>
+                        refresh(() => activeBan = value ?? 'unknown'),
+                  ),
+                  const SizedBox(height: 8),
+                  CheckboxListTile(
+                    contentPadding: EdgeInsets.zero,
+                    value: oneTimeVisit,
+                    title: const Text('Барањето е за еднократна посета'),
+                    controlAffinity: ListTileControlAffinity.leading,
+                    onChanged: (value) => refresh(() {
+                      oneTimeVisit = value ?? false;
+                      if (!oneTimeVisit) {
+                        noPreviousOneTimeVisit = false;
+                        lastOneTimeVisit = null;
+                        visitDateError = null;
+                      }
+                    }),
+                  ),
+                  if (oneTimeVisit) ...[
+                    CheckboxListTile(
+                      contentPadding: EdgeInsets.zero,
+                      value: noPreviousOneTimeVisit,
+                      title: const Text(
+                        'Нема претходна реализирана еднократна посета',
+                      ),
+                      controlAffinity: ListTileControlAffinity.leading,
+                      onChanged: (value) => refresh(() {
+                        noPreviousOneTimeVisit = value ?? false;
+                        if (noPreviousOneTimeVisit) lastOneTimeVisit = null;
+                        visitDateError = null;
+                      }),
+                    ),
+                    if (!noPreviousOneTimeVisit)
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: OutlinedButton.icon(
+                          icon: const Icon(Icons.calendar_month_outlined),
+                          label: Text(lastOneTimeVisit == null
+                              ? 'Избери датум на последната посета'
+                              : 'Последна посета: ${dateLabel(lastOneTimeVisit!)}'),
+                          onPressed: () async {
+                            final picked = await showDatePicker(
+                              context: d,
+                              initialDate:
+                                  lastOneTimeVisit ?? DateTime.now(),
+                              firstDate: DateTime(2000),
+                              lastDate: DateTime.now(),
+                            );
+                            if (picked != null && d.mounted) {
+                              refresh(() {
+                                lastOneTimeVisit = DateTime(
+                                    picked.year, picked.month, picked.day);
+                                visitDateError = null;
+                              });
+                            }
+                          },
+                        ),
+                      ),
+                    if (visitDateError != null)
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: Padding(
+                          padding: const EdgeInsets.only(top: 4),
+                          child: Text(
+                            visitDateError!,
+                            style: TextStyle(
+                                color: Theme.of(context).colorScheme.error),
+                          ),
+                        ),
+                      ),
+                  ],
+                  const SizedBox(height: 10),
+                  TextFormField(
+                    controller: notes,
+                    minLines: 3,
+                    maxLines: 7,
+                    decoration: const InputDecoration(
+                      labelText: 'Забелешка / образложение',
+                      alignLabelWithHint: true,
+                      border: OutlineInputBorder(),
+                    ),
+                    validator: (value) => value == null ||
+                            value.trim().length < 10
+                        ? 'Внеси забелешка од најмалку 10 знаци.'
+                        : null,
+                  ),
+                  if (submitError != null) ...[
+                    const SizedBox(height: 10),
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: Text(
+                        submitError!,
+                        style:
+                            TextStyle(color: Theme.of(context).colorScheme.error),
+                      ),
+                    ),
+                  ],
+                ]),
+              ),
             ),
           ),
+          actions: [
+            TextButton(
+              onPressed: saving ? null : () => Navigator.pop(d, false),
+              child: const Text('Откажи'),
+            ),
+            FilledButton(
+              onPressed: saving
+                  ? null
+                  : () async {
+                      if (!form.currentState!.validate()) return;
+                      if (oneTimeVisit &&
+                          !noPreviousOneTimeVisit &&
+                          lastOneTimeVisit == null) {
+                        refresh(() => visitDateError =
+                            'Избери датум или означи дека нема претходна посета.');
+                        return;
+                      }
+                      refresh(() {
+                        saving = true;
+                        submitError = null;
+                      });
+                      try {
+                        await widget.api.submitRequest(
+                          requestType: requestType,
+                          otherRequestType: otherRequestType.text.trim(),
+                          applicantName: applicantName.text.trim(),
+                          applicantId: applicantId.text.trim(),
+                          applicantWing: applicantWing.text.trim(),
+                          rightToRequest: rightToRequest,
+                          reportOrSanction: reportOrSanction,
+                          activeBan: activeBan,
+                          oneTimeVisit: oneTimeVisit,
+                          noPreviousOneTimeVisit:
+                              oneTimeVisit && noPreviousOneTimeVisit,
+                          lastOneTimeVisit: oneTimeVisit &&
+                                  !noPreviousOneTimeVisit &&
+                                  lastOneTimeVisit != null
+                              ? lastOneTimeVisit!
+                                  .toIso8601String()
+                                  .substring(0, 10)
+                              : null,
+                          body: notes.text.trim(),
+                        );
+                        if (d.mounted) Navigator.pop(d, true);
+                      } on ApiException catch (error) {
+                        if (d.mounted) {
+                          refresh(() {
+                            saving = false;
+                            submitError = error.message;
+                          });
+                        }
+                      } catch (_) {
+                        if (d.mounted) {
+                          refresh(() {
+                            saving = false;
+                            submitError =
+                                'Барањето не успеа. Провери ја врската и обиди се повторно.';
+                          });
+                        }
+                      }
+                    },
+              child: Text(saving ? 'Се испраќа…' : 'Испрати'),
+            ),
+          ],
         ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(d, false),
-              child: const Text('Откажи')),
-          FilledButton(
-            onPressed: () async {
-              if (!form.currentState!.validate()) return;
-              try {
-                await widget.api.submitRequest(
-                    title: title.text.trim(), body: body.text.trim());
-                if (d.mounted) Navigator.pop(d, true);
-              } on ApiException catch (e) {
-                if (d.mounted) {
-                  ScaffoldMessenger.of(d)
-                      .showSnackBar(SnackBar(content: Text(e.message)));
-                }
-              }
-            },
-            child: const Text('Испрати'),
-          ),
-        ],
       ),
     );
-    title.dispose();
-    body.dispose();
+    applicantName.dispose();
+    applicantId.dispose();
+    applicantWing.dispose();
+    otherRequestType.dispose();
+    notes.dispose();
     if (sent == true) await load();
   }
 
