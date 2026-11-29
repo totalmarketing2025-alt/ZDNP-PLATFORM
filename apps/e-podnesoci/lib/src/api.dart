@@ -86,8 +86,17 @@ class PortalApi {
     await post('/api/users/$id/disable', const {});
   }
 
-  Future<List<dynamic>> requests() async {
-    final result = await get('/api/requests');
+  Future<List<dynamic>> requests({
+    String search = '',
+    String sourceRole = 'all',
+  }) async {
+    final parameters = <String, String>{};
+    if (search.trim().isNotEmpty) parameters['q'] = search.trim();
+    if (sourceRole != 'all') parameters['sourceRole'] = sourceRole;
+    final query = parameters.isEmpty
+        ? ''
+        : '?${Uri(queryParameters: parameters).query}';
+    final result = await get('/api/requests$query');
     return result['requests'] as List<dynamic>? ?? const [];
   }
 
