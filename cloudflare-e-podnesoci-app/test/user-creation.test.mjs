@@ -9,7 +9,7 @@ class SqlStorage {
   }
 
   exec(sql, ...params) {
-    if (params.length === 0 && /^\\s*CREATE\\s+/i.test(sql)) {
+    if (params.length === 0 && /^\s*CREATE\s+/i.test(sql)) {
       this.db.exec(sql);
       return { toArray: () => [] };
     }
@@ -55,7 +55,7 @@ async function loginAsNgad(store) {
   });
   assert.equal(response.status, 200, await response.text());
 
-  const sid = /(?:^|;\\s*)sid=([a-f0-9]{64})(?:;|$)/i
+  const sid = /(?:^|;\s*)sid=([a-f0-9]{64})(?:;|$)/i
     .exec(response.headers.get("set-cookie") || "")?.[1];
   assert.ok(sid, "NGAD login must set a valid session cookie");
   return "sid=" + sid;
