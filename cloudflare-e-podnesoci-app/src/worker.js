@@ -339,6 +339,7 @@ export class EPodnesociStore {
       || message.length < 10
       || !answers.every(validAnswer)
       || (oneTimeVisit && !noPreviousOneTimeVisit && !validDate(lastOneTimeVisit))
+      || (oneTimeVisit && noPreviousOneTimeVisit && lastOneTimeVisit)
       || (!oneTimeVisit && (noPreviousOneTimeVisit || lastOneTimeVisit))) {
       return json({ error: "Пополнете ги задолжителните податоци, прашањата и податокот за еднократната посета." }, 400);
     }
