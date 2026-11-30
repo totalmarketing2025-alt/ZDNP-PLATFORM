@@ -2725,7 +2725,7 @@ class _ChatThreadPageState extends State<ChatThreadPage> with WidgetsBindingObse
                                                         await _load();
                                                       } on ApiException catch (e) {
                                                         if (dialogContext.mounted) {
-                                                          ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+                                                          ScaffoldMessenger.of(dialogContext).showSnackBar(SnackBar(content: Text(e.message)));
                                                         }
                                                       } finally {
                                                         if (dialogContext.mounted) setDialogState(() => busy = false);
