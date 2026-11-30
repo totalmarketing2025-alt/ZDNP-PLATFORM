@@ -176,7 +176,7 @@ namespace ZdnpOfflineClient
             }, false);
             foreach (string cookie in response.Cookies)
             {
-                var match = System.Text.RegularExpressions.Regex.Match(cookie, @"(?:^|;\\s*)sid=([a-f0-9]{64})(?:;|$)");
+                var match = System.Text.RegularExpressions.Regex.Match(cookie, @"(?:^|;\s*)sid=([a-f0-9]{64})(?:;|$)");
                 if (match.Success) { SessionId = match.Groups[1].Value; return; }
             }
             throw new InvalidOperationException("Серверот не врати валидна сесија.");
