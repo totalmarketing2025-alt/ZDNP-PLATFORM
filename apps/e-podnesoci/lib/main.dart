@@ -1145,6 +1145,15 @@ class _DashboardScreenState extends State<DashboardScreen> {
               ),
         actions: [
           IconButton(
+            tooltip: 'Внатрешен чат',
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute(
+                builder: (_) => InternalChatPage(api: widget.api, userId: widget.user['id']?.toString() ?? ''),
+              ),
+            ),
+            icon: const Icon(Icons.forum_outlined),
+          ),
+          IconButton(
             tooltip: 'Промени лозинка',
             onPressed: () => changePassword(),
             icon: const Icon(Icons.password_outlined),
@@ -1209,6 +1218,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   )
                 else ...[
                   if (admin) userDirectory(),
+                  const Padding(
+                    padding: EdgeInsets.only(bottom: 10),
+                    child: Text('Молбите и барањата се чуваат 30 дена.'),
+                  ),
                   requestSearchPanel(),
                   if (requestSearchError != null)
                     Padding(
@@ -2202,3 +2215,446 @@ class _VisitsCalendarState extends State<VisitsCalendar> {
   }
 }
 
+
+class InternalChatPage extends StatefulWidget {
+  const InternalChatPage({required this.api, required this.userId, super.key});
+  final PortalApi api;
+  final String userId;
+
+  @override
+  State<InternalChatPage> createState() => _InternalChatPageState();
+}
+
+class _InternalChatPageState extends State<InternalChatPage> {
+  List<dynamic> conversations = const [];
+  bool loading = true;
+  WebSocket? socket;
+  StreamSubscription<dynamic>? subscription;
+  Timer? reconnect;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+    _connect();
+  }
+
+  Future<void> _load() async {
+    try {
+      final value = await widget.api.chatConversations();
+      if (mounted) setState(() {
+        conversations = value;
+        loading = false;
+      });
+    } catch (_) {
+      if (mounted) setState(() => loading = false);
+    }
+  }
+
+  Future<void> _connect() async {
+    try {
+      socket = await widget.api.connectChatLive();
+      subscription = socket!.listen((event) {
+        if (event is String && event != 'pong' && mounted) _load();
+      }, onDone: _retry, onError: (_) => _retry());
+    } catch (_) {
+      _retry();
+    }
+  }
+
+  void _retry() {
+    if (!mounted) return;
+    reconnect?.cancel();
+    reconnect = Timer(const Duration(seconds: 5), _connect);
+  }
+
+  Future<void> _newGroup() async {
+    final controller = TextEditingController();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (d) => AlertDialog(
+        title: const Text('Креирај група'),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          maxLength: 80,
+          decoration: const InputDecoration(labelText: 'Име на групата', border: OutlineInputBorder()),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(d, false), child: const Text('Откажи')),
+          FilledButton(onPressed: () => Navigator.pop(d, true), child: const Text('Креирај')),
+        ],
+      ),
+    );
+    if (ok == true && controller.text.trim().length >= 2) {
+      try {
+        await widget.api.createChatGroup(controller.text.trim());
+        await _load();
+      } catch (e) {
+        if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(e is ApiException ? e.message : 'Групата не е креирана.')),
+        );
+      }
+    }
+    controller.dispose();
+  }
+
+  Future<void> _newDirect() async {
+    try {
+      final users = await widget.api.chatUsers();
+      if (!mounted) return;
+      final peerId = await showDialog<String>(
+        context: context,
+        builder: (d) => AlertDialog(
+          title: const Text('Започни директен разговор'),
+          content: SizedBox(
+            width: 420,
+            height: 420,
+            child: ListView(
+              children: [
+                for (final raw in users)
+                  Builder(builder: (context) {
+                    final user = Map<String, dynamic>.from(raw as Map);
+                    final role = user['role']?.toString() ?? '';
+                    return ListTile(
+                      leading: const CircleAvatar(child: Icon(Icons.person_outline)),
+                      title: Text(user['displayName']?.toString() ?? user['username']?.toString() ?? 'Корисник'),
+                      subtitle: Text(role == 'admin' ? 'Централен администратор' : roles[role] ?? ''),
+                      onTap: () => Navigator.pop(d, user['id'].toString()),
+                    );
+                  }),
+              ],
+            ),
+          ),
+          actions: [TextButton(onPressed: () => Navigator.pop(d), child: const Text('Затвори'))],
+        ),
+      );
+      if (peerId == null) return;
+      await widget.api.startDirectChat(peerId);
+      await _load();
+      for (final raw in conversations) {
+        final item = Map<String, dynamic>.from(raw as Map);
+        if (item['type'] == 'direct' && item['peerUserId']?.toString() == peerId) {
+          if (mounted) await _open(item);
+          break;
+        }
+      }
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(e is ApiException ? e.message : 'Разговорот не е отворен.')),
+      );
+    }
+  }
+
+  Future<void> _open(Map<String, dynamic> item) async {
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(builder: (_) => ChatThreadPage(
+        api: widget.api,
+        userId: widget.userId,
+        conversation: item,
+      )),
+    );
+    if (mounted) await _load();
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: const Text('Внатрешен чат')),
+    floatingActionButton: FloatingActionButton.extended(
+      onPressed: () async {
+        final action = await showModalBottomSheet<String>(
+          context: context,
+          builder: (d) => SafeArea(child: Wrap(children: [
+            ListTile(
+              leading: const Icon(Icons.person_outline),
+              title: const Text('Нов директен разговор'),
+              onTap: () => Navigator.pop(d, 'direct'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.group_add_outlined),
+              title: const Text('Креирај група'),
+              onTap: () => Navigator.pop(d, 'group'),
+            ),
+          ])),
+        );
+        if (action == 'direct') await _newDirect();
+        if (action == 'group') await _newGroup();
+      },
+      icon: const Icon(Icons.add),
+      label: const Text('Нов разговор'),
+    ),
+    body: RefreshIndicator(
+      onRefresh: _load,
+      child: ListView(
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 96),
+        children: [
+          const Card(child: ListTile(
+            leading: Icon(Icons.info_outline),
+            title: Text('Пораките се чуваат 7 дена.'),
+            subtitle: Text('Секој корисник може да креира, да се приклучи, да напушти или да избрише група.'),
+          )),
+          if (loading && conversations.isEmpty)
+            const Padding(padding: EdgeInsets.all(28), child: Center(child: CircularProgressIndicator()))
+          else if (conversations.isEmpty)
+            const Padding(padding: EdgeInsets.all(24), child: Center(child: Text('Нема разговори. Креирај група или започни директен разговор.')))
+          else
+            for (final raw in conversations) _tile(Map<String, dynamic>.from(raw as Map)),
+        ],
+      ),
+    ),
+  );
+
+  Widget _tile(Map<String, dynamic> item) {
+    final group = item['type'] == 'group';
+    final joined = item['joined'] == 1 || item['joined'] == true;
+    final title = item['title']?.toString().isNotEmpty == true ? item['title'].toString() : 'Разговор';
+    final id = item['id'].toString();
+    return Card(
+      margin: const EdgeInsets.only(bottom: 8),
+      child: ListTile(
+        leading: CircleAvatar(child: Icon(group ? Icons.groups_outlined : Icons.person_outline)),
+        title: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
+        subtitle: Text(group
+            ? (joined ? 'Група · ' : 'Отворена група · ') + (item['memberCount']?.toString() ?? '0') + ' членови'
+            : item['lastMessage']?.toString().isNotEmpty == true ? item['lastMessage'].toString() : 'Директен разговор'),
+        trailing: group && !joined
+            ? TextButton(
+                onPressed: () async {
+                  try {
+                    await widget.api.joinChatGroup(id);
+                    await _load();
+                    for (final raw in conversations) {
+                      final entry = Map<String, dynamic>.from(raw as Map);
+                      if (entry['id'] == id) {
+                        await _open(entry);
+                        break;
+                      }
+                    }
+                  } catch (e) {
+                    if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(content: Text(e is ApiException ? e.message : 'Не успеа приклучувањето.')),
+                    );
+                  }
+                },
+                child: const Text('Приклучи се'),
+              )
+            : const Icon(Icons.chevron_right),
+        onTap: joined ? () => _open(item) : null,
+      ),
+    );
+  }
+
+  @override
+  void dispose() {
+    reconnect?.cancel();
+    subscription?.cancel();
+    socket?.close();
+    super.dispose();
+  }
+}
+
+class ChatThreadPage extends StatefulWidget {
+  const ChatThreadPage({required this.api, required this.userId, required this.conversation, super.key});
+  final PortalApi api;
+  final String userId;
+  final Map<String, dynamic> conversation;
+
+  @override
+  State<ChatThreadPage> createState() => _ChatThreadPageState();
+}
+
+class _ChatThreadPageState extends State<ChatThreadPage> {
+  final TextEditingController composer = TextEditingController();
+  List<dynamic> messages = const [];
+  bool loading = true;
+  bool sending = false;
+  WebSocket? socket;
+  StreamSubscription<dynamic>? subscription;
+  Timer? reconnect;
+
+  String get id => widget.conversation['id'].toString();
+  bool get group => widget.conversation['type'] == 'group';
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+    _connect();
+  }
+
+  Future<void> _load() async {
+    try {
+      final value = await widget.api.chatMessages(id);
+      if (mounted) setState(() {
+        messages = value;
+        loading = false;
+      });
+    } catch (e) {
+      if (mounted) {
+        setState(() => loading = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(e is ApiException ? e.message : 'Пораките не се достапни.')),
+        );
+      }
+    }
+  }
+
+  Future<void> _connect() async {
+    try {
+      socket = await widget.api.connectChatLive();
+      subscription = socket!.listen((event) {
+        if (event is String && event != 'pong') {
+          try {
+            final data = Map<String, dynamic>.from(jsonDecode(event) as Map);
+            if (data['conversationId'] == id && mounted) _load();
+          } catch (_) {}
+        }
+      }, onDone: _retry, onError: (_) => _retry());
+    } catch (_) {
+      _retry();
+    }
+  }
+
+  void _retry() {
+    if (!mounted) return;
+    reconnect?.cancel();
+    reconnect = Timer(const Duration(seconds: 5), _connect);
+  }
+
+  Future<void> _send() async {
+    final value = composer.text.trim();
+    if (value.isEmpty || sending) return;
+    setState(() => sending = true);
+    try {
+      await widget.api.sendChatMessage(id, value);
+      composer.clear();
+      await _load();
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(e is ApiException ? e.message : 'Пораката не е испратена.')),
+      );
+    } finally {
+      if (mounted) setState(() => sending = false);
+    }
+  }
+
+  Future<void> _groupAction(String action) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (d) => AlertDialog(
+        title: Text(action == 'delete' ? 'Избриши ја групата?' : 'Напушти ја групата?'),
+        content: Text(action == 'delete'
+            ? 'Групата и сите нејзини пораки ќе бидат избришани за сите членови.'
+            : 'Ќе излезеш од групата. Може повторно да ѝ се приклучиш.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(d, false), child: const Text('Откажи')),
+          FilledButton(onPressed: () => Navigator.pop(d, true), child: Text(action == 'delete' ? 'Избриши' : 'Напушти')),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    try {
+      if (action == 'delete') {
+        await widget.api.deleteChatGroup(id);
+      } else {
+        await widget.api.leaveChatGroup(id);
+      }
+      if (mounted) Navigator.pop(context);
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(e is ApiException ? e.message : 'Дејството не успеа.')),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(
+      title: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(widget.conversation['title']?.toString() ?? 'Разговор', maxLines: 1, overflow: TextOverflow.ellipsis),
+        if (group) const Text('Пораките се чуваат 7 дена.', style: TextStyle(fontSize: 11, fontWeight: FontWeight.normal)),
+      ]),
+      actions: [
+        if (group)
+          PopupMenuButton<String>(
+            onSelected: _groupAction,
+            itemBuilder: (_) => const [
+              PopupMenuItem(value: 'leave', child: Text('Напушти група')),
+              PopupMenuItem(value: 'delete', child: Text('Избриши група за сите')),
+            ],
+          ),
+      ],
+    ),
+    body: Column(children: [
+      Expanded(
+        child: loading && messages.isEmpty
+            ? const Center(child: CircularProgressIndicator())
+            : messages.isEmpty
+                ? const Center(child: Text('Нема пораки. Започни го разговорот.'))
+                : ListView.builder(
+                    reverse: true,
+                    padding: const EdgeInsets.all(12),
+                    itemCount: messages.length,
+                    itemBuilder: (context, index) {
+                      final item = Map<String, dynamic>.from(messages[messages.length - index - 1] as Map);
+                      final own = item['senderId']?.toString() == widget.userId;
+                      return Align(
+                        alignment: own ? Alignment.centerRight : Alignment.centerLeft,
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 560),
+                          child: Card(
+                            color: own ? const Color(0xFFDCEFEA) : const Color(0xFFF0F2F5),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                                if (group || !own)
+                                  Text(item['senderName']?.toString() ?? '', style: Theme.of(context).textTheme.labelSmall),
+                                Text(item['body']?.toString() ?? ''),
+                                Align(
+                                  alignment: Alignment.centerRight,
+                                  child: Text(formatLocalTimestamp(item['createdAt']), style: Theme.of(context).textTheme.labelSmall),
+                                ),
+                              ]),
+                            ),
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+      ),
+      SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 6, 12, 10),
+          child: Row(children: [
+            Expanded(
+              child: TextField(
+                controller: composer,
+                minLines: 1,
+                maxLines: 5,
+                maxLength: 4000,
+                decoration: const InputDecoration(hintText: 'Напиши порака…', border: OutlineInputBorder(), counterText: ''),
+                onSubmitted: (_) => _send(),
+              ),
+            ),
+            const SizedBox(width: 8),
+            IconButton.filled(
+              onPressed: sending ? null : _send,
+              tooltip: 'Испрати',
+              icon: sending ? const SizedBox.square(dimension: 18, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.send),
+            ),
+          ]),
+        ),
+      ),
+    ]),
+  );
+
+  @override
+  void dispose() {
+    reconnect?.cancel();
+    subscription?.cancel();
+    socket?.close();
+    composer.dispose();
+    super.dispose();
+  }
+}
