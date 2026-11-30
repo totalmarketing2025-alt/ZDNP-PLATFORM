@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:flutter_localizations/flutter_localizations.dart';
+import 'package:flutter_localizations/flutter_localizations.dart' as flutter_localizations;
 import 'package:material_ui/material_ui.dart';
 import 'src/api.dart';
 
@@ -37,10 +37,10 @@ class IWorksAttribution extends StatelessWidget {
         padding: const EdgeInsets.symmetric(vertical: 16),
         child: Column(children: [
           const Text('е‑Поднесоци е развиена и изработена од', textAlign: TextAlign.center,
-              style: TextStyle(color: Color(0xFF637184), fontSize: 12)),
+              style: const TextStyle(color: Color(0xFF637184), fontSize: 12)),
           const SizedBox(height: 3),
           const Text('I‑WORKS North Macedonia · www.i-works.com.co', textAlign: TextAlign.center,
-              style: TextStyle(color: Color(0xFF102B46), fontWeight: FontWeight.w600, fontSize: 12)),
+              style: const TextStyle(color: Color(0xFF102B46), fontWeight: FontWeight.w600, fontSize: 12)),
         ]),
       );
 }
@@ -101,9 +101,8 @@ class _EPodnesociAppState extends State<EPodnesociApp> {
         locale: const Locale('mk', 'MK'),
         supportedLocales: const [Locale('mk', 'MK')],
         localizationsDelegates: const [
-          GlobalMaterialLocalizations.delegate,
-          GlobalWidgetsLocalizations.delegate,
-          GlobalCupertinoLocalizations.delegate,
+          flutter_localizations.GlobalMaterialLocalizations.delegate,
+          flutter_localizations.GlobalWidgetsLocalizations.delegate,
         ],
         debugShowCheckedModeBanner: false,
         theme: ThemeData(
