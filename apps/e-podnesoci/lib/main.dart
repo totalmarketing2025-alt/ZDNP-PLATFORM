@@ -2489,6 +2489,8 @@ class _ChatThreadPageState extends State<ChatThreadPage> with WidgetsBindingObse
   List<dynamic> messages = const [];
   bool loading = true;
   bool sending = false;
+  PlatformFile? pendingAttachment;
+  final Map<String, Future<Uint8List>> attachmentCache = {};
   WebSocket? socket;
   StreamSubscription<dynamic>? subscription;
   Timer? reconnect;
@@ -2554,13 +2556,111 @@ class _ChatThreadPageState extends State<ChatThreadPage> with WidgetsBindingObse
     _connect();
   }
 
+  Future<void> _pickAttachment() async {
+    try {
+      final result = await FilePicker.platform.pickFiles(type: FileType.any, withData: true);
+      if (result == null || result.files.isEmpty) return;
+      final file = result.files.single;
+      if (file.size > 10 * 1024 * 1024) {
+        if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Дозволени се прилози до 10 MB.')),
+        );
+        return;
+      }
+      if (file.bytes == null || file.bytes!.isEmpty) {
+        if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Не може да се прочита избраната датотека.')),
+        );
+        return;
+      }
+      if (mounted) setState(() => pendingAttachment = file);
+    } catch (_) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Избирањето на прилогот не успеа.')),
+      );
+    }
+  }
+
+  Future<void> _downloadAttachment(Map<String, dynamic> item) async {
+    final attachmentId = item['attachmentId']?.toString() ?? '';
+    final fileName = item['attachmentName']?.toString() ?? 'prilog';
+    if (attachmentId.isEmpty) return;
+    try {
+      final bytes = await widget.api.chatAttachment(id, attachmentId);
+      await FilePicker.saveFile(fileName: fileName, bytes: bytes);
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(e is ApiException ? e.message : 'Преземањето на прилогот не успеа.')),
+      );
+    }
+  }
+
+  Widget _attachmentWidget(Map<String, dynamic> item) {
+    final attachmentId = item['attachmentId']?.toString() ?? '';
+    final name = item['attachmentName']?.toString() ?? 'Прилог';
+    final type = item['attachmentType']?.toString() ?? '';
+    final size = (item['attachmentSize'] as num?)?.toInt() ?? 0;
+    final image = const {'image/jpeg', 'image/png', 'image/gif', 'image/webp'}.contains(type);
+    final future = attachmentCache.putIfAbsent(
+      attachmentId,
+      () => widget.api.chatAttachment(id, attachmentId),
+    );
+    return InkWell(
+      onTap: () => _downloadAttachment(item),
+      borderRadius: BorderRadius.circular(12),
+      child: Card(
+        margin: const EdgeInsets.symmetric(vertical: 6),
+        child: Padding(
+          padding: const EdgeInsets.all(8),
+          child: image
+              ? FutureBuilder<Uint8List>(
+                  future: future,
+                  builder: (context, snapshot) => snapshot.hasData
+                      ? Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                          ClipRRect(
+                            borderRadius: BorderRadius.circular(8),
+                            child: Image.memory(snapshot.data!, width: 260, height: 180, fit: BoxFit.cover),
+                          ),
+                          const SizedBox(height: 6),
+                          Text(name + ' · ' + (size / (1024 * 1024)).toStringAsFixed(2) + ' MB',
+                              maxLines: 1, overflow: TextOverflow.ellipsis),
+                        ])
+                      : SizedBox(
+                          width: 260,
+                          height: 72,
+                          child: Center(
+                            child: snapshot.hasError
+                                ? const Text('Фотографијата не може да се вчита.')
+                                : const CircularProgressIndicator(),
+                          ),
+                        ),
+                )
+              : ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.attach_file),
+                  title: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis),
+                  subtitle: Text((size / (1024 * 1024)).toStringAsFixed(2) + ' MB · Притисни за преземање'),
+                  trailing: const Icon(Icons.download_outlined),
+                ),
+        ),
+      ),
+    );
+  }
+
   Future<void> _send() async {
     final value = composer.text.trim();
-    if (value.isEmpty || sending) return;
+    final attachment = pendingAttachment;
+    if ((value.isEmpty && attachment == null) || sending) return;
     setState(() => sending = true);
     try {
-      await widget.api.sendChatMessage(id, value);
-      composer.clear();
+      if (attachment != null) {
+        await widget.api.uploadChatAttachment(id, attachment, value);
+        composer.clear();
+        setState(() => pendingAttachment = null);
+      } else {
+        await widget.api.sendChatMessage(id, value);
+        composer.clear();
+      }
       await _load();
     } catch (e) {
       if (mounted) {
@@ -2834,7 +2934,10 @@ class _ChatThreadPageState extends State<ChatThreadPage> with WidgetsBindingObse
                               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                                 if (group || !own)
                                   Text(item['senderName']?.toString() ?? '', style: Theme.of(context).textTheme.labelSmall),
-                                Text(item['body']?.toString() ?? ''),
+                                if (item['attachmentId']?.toString().isNotEmpty == true)
+                                  _attachmentWidget(item),
+                                if (item['body']?.toString().isNotEmpty == true)
+                                  Text(item['body'].toString()),
                                 Align(
                                   alignment: Alignment.centerRight,
                                   child: Text(formatLocalTimestamp(item['createdAt']), style: Theme.of(context).textTheme.labelSmall),
@@ -2851,9 +2954,29 @@ class _ChatThreadPageState extends State<ChatThreadPage> with WidgetsBindingObse
         top: false,
         child: Padding(
           padding: const EdgeInsets.fromLTRB(12, 6, 12, 10),
-          child: Row(children: [
-            Expanded(
-              child: TextField(
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            if (pendingAttachment != null)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 6),
+                child: Row(children: [
+                  const Icon(Icons.attach_file, size: 18),
+                  const SizedBox(width: 6),
+                  Expanded(child: Text(pendingAttachment!.name, maxLines: 1, overflow: TextOverflow.ellipsis)),
+                  IconButton(
+                    tooltip: 'Отстрани прилог',
+                    onPressed: sending ? null : () => setState(() => pendingAttachment = null),
+                    icon: const Icon(Icons.close),
+                  ),
+                ]),
+              ),
+            Row(children: [
+              IconButton(
+                onPressed: sending ? null : _pickAttachment,
+                tooltip: 'Додај фотографија или прилог до 10 MB',
+                icon: const Icon(Icons.attach_file),
+              ),
+              Expanded(
+                child: TextField(
                 controller: composer,
                 minLines: 1,
                 maxLines: 5,
@@ -2868,6 +2991,7 @@ class _ChatThreadPageState extends State<ChatThreadPage> with WidgetsBindingObse
               tooltip: 'Испрати',
               icon: sending ? const SizedBox.square(dimension: 18, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.send),
             ),
+            ]),
           ]),
         ),
       ),
