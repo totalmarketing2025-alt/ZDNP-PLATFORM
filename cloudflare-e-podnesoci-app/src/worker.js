@@ -449,7 +449,7 @@ export class EPodnesociStore {
   listVisitBookings(url) {
     const from = url.searchParams.get("from") || "";
     const to = url.searchParams.get("to") || "";
-    if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(from) || !/^\\d{4}-\\d{2}-\\d{2}$/.test(to)) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to)) {
       return json({ error: "Периодот на календарот не е валиден." }, 400);
     }
     const start = Date.parse(from + "T00:00:00Z");
@@ -472,7 +472,7 @@ export class EPodnesociStore {
     const bookingIdNumber = cleanText(body?.bookingIdNumber, 32);
     const visitedPersonName = cleanText(body?.visitedPersonName, 120);
     const oneTimeVisit = body?.oneTimeVisit === true;
-    if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(date)
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)
       || !Number.isFinite(Date.parse(date + "T00:00:00Z"))
       || new Date(date + "T00:00:00Z").toISOString().slice(0, 10) !== date) {
       return json({ error: "Датумот не е валиден." }, 400);
@@ -484,7 +484,7 @@ export class EPodnesociStore {
         ? "За сабота и недела се дозволени групи 1, 2 и 3."
         : "Од понеделник до петок е дозволена само група 1." }, 400);
     }
-    if (bookingName.length < 3 || !/^\\d{1,32}$/.test(bookingIdNumber) || visitedPersonName.length < 2) {
+    if (bookingName.length < 3 || !/^\d{1,32}$/.test(bookingIdNumber) || visitedPersonName.length < 2) {
       return json({ error: "Внеси име на лицето што закажува, неговиот ID-број и име на лицето што ќе го посети." }, 400);
     }
 
