@@ -178,6 +178,18 @@ class PortalApi {
     await post('/api/chat/conversations/$id/leave', const {});
   }
 
+  Future<Map<String, dynamic>> chatMembers(String id) async {
+    return await get('/api/chat/conversations/$id/members');
+  }
+
+  Future<void> addChatMembers(String id, List<String> userIds) async {
+    await post('/api/chat/conversations/$id/members', {'userIds': userIds});
+  }
+
+  Future<void> removeChatMember(String id, String userId) async {
+    await _send('/api/chat/conversations/$id/members/$userId', method: 'DELETE', body: const {});
+  }
+
   Future<void> deleteChatGroup(String id) async {
     await _send('/api/chat/conversations/$id', method: 'DELETE', body: const {});
   }
