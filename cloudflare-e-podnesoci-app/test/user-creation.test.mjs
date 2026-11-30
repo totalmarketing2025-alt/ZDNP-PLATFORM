@@ -24,12 +24,16 @@ class SqlStorage {
 
 function makeStore() {
   const sql = new SqlStorage();
+  const objects = new Map();
   let alarmAt = null;
   const ctx = {
     storage: {
       sql,
       getAlarm: async () => alarmAt,
       setAlarm: async (value) => { alarmAt = value; },
+      put: async (key, value) => { objects.set(key, value); },
+      get: async (key) => objects.get(key) || null,
+      delete: async (key) => objects.delete(key),
     },
     getWebSockets: () => [],
     acceptWebSocket: () => {},
@@ -50,6 +54,17 @@ async function send(store, path, { method = "GET", body, cookie } = {}) {
     method,
     headers,
     body: body === undefined ? undefined : JSON.stringify(body),
+  }));
+}
+
+async function sendAttachment(store, path, { cookie, file, caption = "" } = {}) {
+  const headers = new Headers({ origin: "https://api.test" });
+  if (cookie) headers.set("cookie", cookie);
+  const form = new FormData();
+  if (file) form.append("file", file);
+  if (caption) form.append("caption", caption);
+  return store.fetch(new Request("https://api.test" + path, {
+    method: "POST", headers, body: form,
   }));
 }
 
@@ -508,6 +523,135 @@ test("all signed-in users can create direct chats and join, leave, and delete gr
   assert.equal((await afterDelete.json()).conversations.some((item) => item.id === group.id), false);
 });
 
+test("chat attachments round-trip in direct and group chats and remain member-only", async () => {
+  const store = makeStore();
+  const adminCookie = await loginAsNgad(store);
+
+  async function createLogin(username) {
+    const password = "simulation-chat-password-" + username;
+    const created = await send(store, "/api/users", {
+      method: "POST", cookie: adminCookie,
+      body: { username, displayName: username, role: "closed_unit", password },
+    });
+    const account = await created.json();
+    assert.equal(created.status, 201, JSON.stringify(account));
+    const loggedIn = await send(store, "/api/login", {
+      method: "POST", body: { username, password },
+    });
+    assert.equal(loggedIn.status, 200, await loggedIn.text());
+    const sid = /sid=([a-f0-9]{64})/i.exec(loggedIn.headers.get("set-cookie") || "")?.[1];
+    assert.ok(sid);
+    return { id: account.id, cookie: "sid=" + sid };
+  }
+
+  const alice = await createLogin("attach.alice");
+  const bob = await createLogin("attach.bob");
+  const outsider = await createLogin("attach.outside");
+
+  const directResponse = await send(store, "/api/chat/conversations", {
+    method: "POST", cookie: alice.cookie,
+    body: { type: "direct", peerUserId: bob.id },
+  });
+  const direct = await directResponse.json();
+  assert.equal(directResponse.status, 201, JSON.stringify(direct));
+
+  const imageBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x01, 0x02]);
+  const directUpload = await sendAttachment(
+    store,
+    `/api/chat/conversations/${direct.id}/attachments`,
+    { cookie: alice.cookie, file: new File([imageBytes], "photo.png", { type: "image/png" }), caption: "Опис" },
+  );
+  const uploaded = await directUpload.json();
+  assert.equal(directUpload.status, 201, JSON.stringify(uploaded));
+  assert.equal(uploaded.fileName, "photo.png");
+  assert.equal(uploaded.fileType, "image/png");
+  assert.equal(uploaded.size, imageBytes.length);
+
+  const directRead = await store.fetch(new Request(
+    `https://api.test/api/chat/conversations/${direct.id}/attachments/${uploaded.attachmentId}`,
+    { headers: { cookie: bob.cookie } },
+  ));
+  assert.equal(directRead.status, 200);
+  assert.equal(directRead.headers.get("content-type"), "image/png");
+  assert.deepEqual(new Uint8Array(await directRead.arrayBuffer()), imageBytes);
+
+  const outsiderRead = await store.fetch(new Request(
+    `https://api.test/api/chat/conversations/${direct.id}/attachments/${uploaded.attachmentId}`,
+    { headers: { cookie: outsider.cookie } },
+  ));
+  assert.equal(outsiderRead.status, 403, "non-participants cannot download direct-chat files");
+
+  const groupResponse = await send(store, "/api/chat/conversations", {
+    method: "POST", cookie: alice.cookie,
+    body: { type: "group", title: "Прилози" },
+  });
+  const group = await groupResponse.json();
+  assert.equal(groupResponse.status, 201, JSON.stringify(group));
+  const joined = await send(store, `/api/chat/conversations/${group.id}/join`, {
+    method: "POST", cookie: bob.cookie, body: {},
+  });
+  assert.equal(joined.status, 200);
+
+  const groupUpload = await sendAttachment(
+    store,
+    `/api/chat/conversations/${group.id}/attachments`,
+    { cookie: bob.cookie, file: new File(["group attachment"], "note.txt", { type: "text/plain" }) },
+  );
+  const groupFile = await groupUpload.json();
+  assert.equal(groupUpload.status, 201, JSON.stringify(groupFile));
+  const groupMessages = await send(store, `/api/chat/conversations/${group.id}/messages`, { cookie: alice.cookie });
+  const storedMessage = (await groupMessages.json()).messages[0];
+  assert.equal(storedMessage.attachmentId, groupFile.attachmentId);
+  assert.equal(storedMessage.attachmentName, "note.txt");
+  assert.equal(storedMessage.attachmentSize, "group attachment".length);
+
+  const outsiderUpload = await sendAttachment(
+    store,
+    `/api/chat/conversations/${group.id}/attachments`,
+    { cookie: outsider.cookie, file: new File(["no"], "no.txt", { type: "text/plain" }) },
+  );
+  assert.equal(outsiderUpload.status, 403, "non-members cannot upload to group chats");
+});
+
+test("chat attachment limit accepts exactly 10 MiB and rejects larger or empty files", async () => {
+  const store = makeStore();
+  const adminCookie = await loginAsNgad(store);
+  const password = "simulation-limit-password-123";
+  const created = await send(store, "/api/users", {
+    method: "POST", cookie: adminCookie,
+    body: { username: "attach.limit", displayName: "Limit Test", role: "closed_unit", password },
+  });
+  const user = await created.json();
+  assert.equal(created.status, 201, JSON.stringify(user));
+  const login = await send(store, "/api/login", { method: "POST", body: { username: "attach.limit", password } });
+  assert.equal(login.status, 200, await login.text());
+  const sid = /sid=([a-f0-9]{64})/i.exec(login.headers.get("set-cookie") || "")?.[1];
+  assert.ok(sid);
+  const cookie = "sid=" + sid;
+
+  const createdDirect = await send(store, "/api/chat/conversations", {
+    method: "POST", cookie, body: { type: "direct", peerUserId: "ngad" },
+  });
+  const conversation = await createdDirect.json();
+  assert.equal(createdDirect.status, 201, JSON.stringify(conversation));
+  const path = `/api/chat/conversations/${conversation.id}/attachments`;
+
+  const empty = await sendAttachment(store, path, {
+    cookie, file: new File([], "empty.txt", { type: "text/plain" }),
+  });
+  assert.equal(empty.status, 413, "empty attachments are rejected");
+
+  const atLimit = await sendAttachment(store, path, {
+    cookie, file: new File([new Uint8Array(10 * 1024 * 1024)], "limit.bin"),
+  });
+  assert.equal(atLimit.status, 201, await atLimit.text());
+
+  const overLimit = await sendAttachment(store, path, {
+    cookie, file: new File([new Uint8Array(10 * 1024 * 1024 + 1)], "too-large.bin"),
+  });
+  assert.equal(overLimit.status, 413, "attachments larger than 10 MiB are rejected");
+});
+
 test("retention alarm deletes requests after 30 days and chat content after 7 days", async () => {
   const store = makeStore();
   const now = Date.now();
@@ -531,9 +675,10 @@ test("retention alarm deletes requests after 30 days and chat content after 7 da
     "direct-expired", "direct", "", "user-a:user-b", "user-a", iso(9), iso(8),
   );
   store.sql.exec(
-    "INSERT INTO chat_messages(id,conversation_id,sender_id,body,created_at) VALUES(?,?,?,?,?)",
-    "message-expired", "group-retained", "user-a", "Expired", iso(8),
+    "INSERT INTO chat_messages(id,conversation_id,sender_id,body,created_at,attachment_id,attachment_name,attachment_type,attachment_size) VALUES(?,?,?,?,?,?,?,?,?)",
+    "message-expired", "group-retained", "user-a", "Expired", iso(8), "expired-file", "expired.txt", "text/plain", 7,
   );
+  await store.ctx.storage.put("chat-attachment:group-retained:expired-file", new TextEncoder().encode("expired"));
   store.sql.exec(
     "INSERT INTO chat_messages(id,conversation_id,sender_id,body,created_at) VALUES(?,?,?,?,?)",
     "message-current", "group-retained", "user-a", "Current", iso(6),
@@ -551,6 +696,8 @@ test("retention alarm deletes requests after 30 days and chat content after 7 da
     "SELECT id FROM chat_messages WHERE conversation_id='group-retained'",
   ).toArray().map((row) => row.id);
   assert.deepEqual(groupMessages, ["message-current"]);
+  assert.equal(await store.ctx.storage.get("chat-attachment:group-retained:expired-file"), null,
+    "the retention alarm must remove expired attachment bytes as well as message metadata");
   const conversations = store.sql.exec("SELECT id FROM chat_conversations").toArray().map((row) => row.id);
   assert.deepEqual(conversations, ["group-retained"], "stale direct conversations are removed while groups remain");
 });
