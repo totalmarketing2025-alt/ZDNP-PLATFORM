@@ -73,3 +73,35 @@ jobs:
           name: zdnp-e-podnesoci-windows
           path: apps/e-podnesoci/build/windows/x64/runner/Release/**
           if-no-files-found: error
+
+  windows7:
+    name: Windows 7 compatibility build
+    runs-on: windows-2022
+    defaults:
+      run:
+        working-directory: apps/e-podnesoci
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.16.9'
+          cache: true
+      - name: Select Windows 7 compatible package versions
+        shell: pwsh
+        run: |
+          $path = "pubspec.yaml"
+          $text = Get-Content $path -Raw
+          $text = $text.Replace('flutter_secure_storage: ^11.2.0', 'flutter_secure_storage: 9.2.2')
+          Set-Content -Path $path -Value $text -NoNewline
+      - name: Generate Windows platform files
+        run: flutter create --project-name zdnp_e_podnesoci --platforms=windows .
+      - run: flutter pub get
+      - run: flutter analyze
+      - name: Build Windows 7 compatible release
+        run: flutter build windows --release --dart-define=ZDNP_API_BASE_URL=https://www.zdnp.org
+      - uses: actions/upload-artifact@v4
+        with:
+          name: zdnp-e-podnesoci-windows7
+          path: apps/e-podnesoci/build/windows/runner/Release/**
+          if-no-files-found: error
