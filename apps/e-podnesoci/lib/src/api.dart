@@ -1,5 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:file_picker/file_picker.dart';
 
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
@@ -201,6 +204,74 @@ class PortalApi {
 
   Future<void> sendChatMessage(String id, String body) async {
     await post('/api/chat/conversations/$id/messages', {'body': body});
+  }
+
+  Future<void> uploadChatAttachment(String id, PlatformFile file, String caption) async {
+    final bytes = file.bytes;
+    if (bytes == null || bytes.isEmpty) throw const ApiException('Не може да се прочита избраната датотека.');
+    if (bytes.length > 10 * 1024 * 1024) throw const ApiException('Дозволени се прилози до 10 MB.');
+    if (_sessionId == null) throw const ApiException('Сесијата е истечена.');
+    final boundary = 'zdnp_' + DateTime.now().microsecondsSinceEpoch.toString();
+    final safeName = file.name.replaceAll(RegExp(r'[^A-Za-z0-9._ -]'), '_').replaceAll('"', '_');
+    final contentType = (file.mimeType ?? 'application/octet-stream')
+        .replaceAll(RegExp(r'[^A-Za-z0-9!#  Future<WebSocket> connectChatLive() async {^_.+-/]'), '');
+    final builder = BytesBuilder(copy: false);
+    void addText(String value) => builder.add(utf8.encode(value));
+    addText('--$boundary\r\nContent-Disposition: form-data; name="caption"\r\n\r\n$caption\r\n');
+    addText('--$boundary\r\nContent-Disposition: form-data; name="file"; filename="$safeName"\r\nContent-Type: $contentType\r\n\r\n');
+    builder.add(bytes);
+    addText('\r\n--$boundary--\r\n');
+    final body = builder.takeBytes();
+    final uri = _baseUri.resolve('/api/chat/conversations/$id/attachments');
+    final request = await _client.openUrl('POST', uri);
+    request.persistentConnection = false;
+    request.headers.set(HttpHeaders.acceptHeader, 'application/json');
+    request.headers.set(HttpHeaders.cookieHeader, 'sid=$_sessionId');
+    request.headers.set(HttpHeaders.contentTypeHeader, 'multipart/form-data; boundary=$boundary');
+    request.contentLength = body.length;
+    request.add(body);
+    final response = await request.close().timeout(const Duration(seconds: 60));
+    final responseText = await utf8.decoder.bind(response).join();
+    Map<String, dynamic> decoded = const {};
+    if (responseText.isNotEmpty) {
+      try {
+        final value = jsonDecode(responseText);
+        if (value is Map<String, dynamic>) decoded = value;
+      } on FormatException {
+        throw ApiException('Серверот врати невалиден одговор.', statusCode: response.statusCode);
+      }
+    }
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      if (response.statusCode == 401) {
+        _sessionId = null;
+        await _secureStorage.delete(key: _sessionKey);
+      }
+      throw ApiException(decoded['error']?.toString() ?? 'Прилогот не е испратен.',
+          statusCode: response.statusCode);
+    }
+  }
+
+  Future<Uint8List> chatAttachment(String conversationId, String attachmentId) async {
+    if (_sessionId == null) throw const ApiException('Сесијата е истечена.');
+    final uri = _baseUri.resolve('/api/chat/conversations/$conversationId/attachments/$attachmentId');
+    final request = await _client.getUrl(uri);
+    request.persistentConnection = false;
+    request.headers.set(HttpHeaders.cookieHeader, 'sid=$_sessionId');
+    final response = await request.close().timeout(const Duration(seconds: 60));
+    final data = await response.fold<List<int>>(<int>[], (all, part) => all..addAll(part));
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      if (response.statusCode == 401) {
+        _sessionId = null;
+        await _secureStorage.delete(key: _sessionKey);
+      }
+      String message = 'Прилогот не може да се преземе.';
+      try {
+        final decoded = jsonDecode(utf8.decode(data));
+        if (decoded is Map<String, dynamic>) message = decoded['error']?.toString() ?? message;
+      } catch (_) {}
+      throw ApiException(message, statusCode: response.statusCode);
+    }
+    return Uint8List.fromList(data);
   }
 
   Future<WebSocket> connectChatLive() async {
