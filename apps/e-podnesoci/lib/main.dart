@@ -2226,7 +2226,7 @@ class InternalChatPage extends StatefulWidget {
   State<InternalChatPage> createState() => _InternalChatPageState();
 }
 
-class _InternalChatPageState extends State<InternalChatPage> {
+class _InternalChatPageState extends State<InternalChatPage> with WidgetsBindingObserver {
   List<dynamic> conversations = const [];
   bool loading = true;
   WebSocket? socket;
@@ -2236,6 +2236,7 @@ class _InternalChatPageState extends State<InternalChatPage> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _load();
     _connect();
   }
@@ -2269,6 +2270,16 @@ class _InternalChatPageState extends State<InternalChatPage> {
     if (!mounted) return;
     reconnect?.cancel();
     reconnect = Timer(const Duration(seconds: 5), _connect);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed) return;
+    reconnect?.cancel();
+    subscription?.cancel();
+    socket?.close();
+    _load();
+    _connect();
   }
 
   Future<void> _newGroup() async {
@@ -2455,6 +2466,7 @@ class _InternalChatPageState extends State<InternalChatPage> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     reconnect?.cancel();
     subscription?.cancel();
     socket?.close();
@@ -2472,7 +2484,7 @@ class ChatThreadPage extends StatefulWidget {
   State<ChatThreadPage> createState() => _ChatThreadPageState();
 }
 
-class _ChatThreadPageState extends State<ChatThreadPage> {
+class _ChatThreadPageState extends State<ChatThreadPage> with WidgetsBindingObserver {
   final TextEditingController composer = TextEditingController();
   List<dynamic> messages = const [];
   bool loading = true;
@@ -2530,6 +2542,16 @@ class _ChatThreadPageState extends State<ChatThreadPage> {
     if (!mounted) return;
     reconnect?.cancel();
     reconnect = Timer(const Duration(seconds: 5), _connect);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed) return;
+    reconnect?.cancel();
+    subscription?.cancel();
+    socket?.close();
+    _load();
+    _connect();
   }
 
   Future<void> _send() async {
@@ -2666,6 +2688,7 @@ class _ChatThreadPageState extends State<ChatThreadPage> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     reconnect?.cancel();
     subscription?.cancel();
     socket?.close();
