@@ -12,6 +12,14 @@ The initial client foundation connects to the existing staff API:
 
 The native app currently covers staff sign-in and dashboards. The website has staging endpoints for request/petition submission and status lookup; the app does not yet include the public form. Complaints and corruption/irregularity reports remain disabled until a confidential reviewer and independent routing path are defined. Do not enter real personal or correctional data in staging.
 
+## Windows 7 compatibility
+
+The standard Windows build uses the current Flutter toolchain and targets supported Windows versions. Windows 7 needs a separate legacy build because the current toolchain imports Windows APIs that do not exist on Windows 7.
+
+Use the `Windows 7 compatibility build` job in `.github/workflows/e-podnesoci-app.yml`. It builds with Flutter 3.16.9 and the older compatible secure-storage plugin, then uploads a complete release folder as a GitHub Actions artifact. Copy the whole extracted release folder to the PC; do not copy only the EXE.
+
+Windows 7 is an end-of-support operating system. This build is isolated to the Windows 7 job and does not change the Android build or the standard Windows build.
+
 ## Local setup
 
 Install Flutter with Android and Windows desktop support. From this directory, generate the native platform scaffolding once:
