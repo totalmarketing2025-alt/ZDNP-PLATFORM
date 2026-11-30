@@ -1527,13 +1527,14 @@ class _VisitsCalendarState extends State<VisitsCalendar> {
       final oldWeekMonday = DateTime(serverToday.year, serverToday.month,
           serverToday.day - serverToday.weekday + 1);
       final currentWeekWasSelected = weekStart == oldWeekMonday;
+      final useServerWeek = !serverDateLoaded || currentWeekWasSelected;
       final serverWeekMonday = DateTime(serverDate.year, serverDate.month,
           serverDate.day - serverDate.weekday + 1);
       if (mounted) {
         setState(() {
           serverToday = DateTime(serverDate.year, serverDate.month, serverDate.day);
           serverDateLoaded = true;
-          if (!serverDateLoaded || currentWeekWasSelected) weekStart = serverWeekMonday;
+          if (useServerWeek) weekStart = serverWeekMonday;
         });
       }
       final from = dateKey(weekStart);
