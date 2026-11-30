@@ -89,6 +89,14 @@ export class EPodnesociStore {
       CREATE UNIQUE INDEX IF NOT EXISTS one_visit_group_slot
         ON visits(visit_date, group_number) WHERE visit_type='group';
       CREATE INDEX IF NOT EXISTS visits_by_date ON visits(visit_date, visit_type, group_number);
+      CREATE TABLE IF NOT EXISTS visit_bookings (
+        id TEXT PRIMARY KEY, visit_date TEXT NOT NULL, group_number INTEGER NOT NULL,
+        table_number INTEGER NOT NULL, booking_name TEXT NOT NULL, booking_id_number TEXT NOT NULL,
+        visited_person_name TEXT NOT NULL, one_time_visit INTEGER NOT NULL DEFAULT 0,
+        created_by TEXT NOT NULL, created_by_name TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+        UNIQUE(visit_date, group_number, table_number)
+      );
+      CREATE INDEX IF NOT EXISTS visit_bookings_by_date ON visit_bookings(visit_date, group_number, table_number);
       CREATE TABLE IF NOT EXISTS audit_events (
         id INTEGER PRIMARY KEY AUTOINCREMENT, actor_id TEXT NOT NULL,
         action TEXT NOT NULL, target_id TEXT, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
@@ -161,6 +169,10 @@ export class EPodnesociStore {
       if (decision && method === "POST") return await this.decideRequest(request, actor, decision[1]);
       const forward = path.match(/^\/api\/requests\/([a-f0-9-]{36})\/forward$/i);
       if (forward && method === "POST") return await this.forwardRequest(request, actor, forward[1]);
+      if (path === "/api/visit-bookings" && method === "GET") return this.listVisitBookings(url);
+      if (path === "/api/visit-bookings" && method === "POST") return await this.saveVisitBooking(request, actor);
+      const bookingAction = path.match(/^\/api\/visit-bookings\/([a-f0-9-]{36})$/i);
+      if (bookingAction && method === "DELETE") return this.deleteVisitBooking(actor, bookingAction[1]);
       if (path === "/api/visits" && method === "GET") return this.listVisits(url);
       if (path === "/api/visits" && method === "POST") return await this.saveVisit(request, actor);
       const visitAction = path.match(/^\/api\/visits\/([a-f0-9-]{36})$/i);
@@ -432,6 +444,95 @@ export class EPodnesociStore {
       from, to,
     ).toArray();
     return json({ visits });
+  }
+
+  listVisitBookings(url) {
+    const from = url.searchParams.get("from") || "";
+    const to = url.searchParams.get("to") || "";
+    if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(from) || !/^\\d{4}-\\d{2}-\\d{2}$/.test(to)) {
+      return json({ error: "Периодот на календарот не е валиден." }, 400);
+    }
+    const start = Date.parse(from + "T00:00:00Z");
+    const end = Date.parse(to + "T00:00:00Z");
+    if (!Number.isFinite(start) || !Number.isFinite(end) || end < start || end - start > 31 * 86400000) {
+      return json({ error: "Избери календарски период до 32 дена." }, 400);
+    }
+    const bookings = this.sql.exec(
+      "SELECT id,visit_date AS date,group_number AS groupNumber,table_number AS tableNumber,booking_name AS bookingName,booking_id_number AS bookingIdNumber,visited_person_name AS visitedPersonName,one_time_visit AS oneTimeVisit,created_by_name AS createdBy,created_at AS createdAt,updated_at AS updatedAt FROM visit_bookings WHERE visit_date>=? AND visit_date<=? ORDER BY visit_date,group_number,table_number",
+      from, to,
+    ).toArray().map((row) => ({ ...row, oneTimeVisit: !!row.oneTimeVisit }));
+    return json({ bookings });
+  }
+
+  async saveVisitBooking(request, actor) {
+    const body = await readJson(request);
+    const date = typeof body?.date === "string" ? body.date : "";
+    const groupNumber = Number(body?.groupNumber);
+    const bookingName = cleanText(body?.bookingName, 120);
+    const bookingIdNumber = cleanText(body?.bookingIdNumber, 32);
+    const visitedPersonName = cleanText(body?.visitedPersonName, 120);
+    const oneTimeVisit = body?.oneTimeVisit === true;
+    if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(date)
+      || !Number.isFinite(Date.parse(date + "T00:00:00Z"))
+      || new Date(date + "T00:00:00Z").toISOString().slice(0, 10) !== date) {
+      return json({ error: "Датумот не е валиден." }, 400);
+    }
+    const weekday = new Date(date + "T00:00:00Z").getUTCDay();
+    const maxGroup = weekday === 0 || weekday === 6 ? 3 : 1;
+    if (!Number.isInteger(groupNumber) || groupNumber < 1 || groupNumber > maxGroup) {
+      return json({ error: weekday === 0 || weekday === 6
+        ? "За сабота и недела се дозволени групи 1, 2 и 3."
+        : "Од понеделник до петок е дозволена само група 1." }, 400);
+    }
+    if (bookingName.length < 3 || !/^\\d{1,32}$/.test(bookingIdNumber) || visitedPersonName.length < 2) {
+      return json({ error: "Внеси име на лицето што закажува, неговиот ID-број и име на лицето што ќе го посети." }, 400);
+    }
+
+    const now = new Date().toISOString();
+    const actorName = actor.display_name || actor.username;
+    if (body?.id) {
+      const id = cleanText(body.id, 36);
+      const existing = this.sql.exec("SELECT id,visit_date AS date,group_number AS groupNumber,table_number AS tableNumber FROM visit_bookings WHERE id=?", id).toArray()[0];
+      if (!existing) return json({ error: "Резервацијата не е пронајдена." }, 404);
+      this.sql.exec(
+        "UPDATE visit_bookings SET booking_name=?,booking_id_number=?,visited_person_name=?,one_time_visit=?,created_by=?,created_by_name=?,updated_at=? WHERE id=?",
+        bookingName, bookingIdNumber, visitedPersonName, oneTimeVisit ? 1 : 0, actor.id, actorName, now, id,
+      );
+      this.sql.exec("INSERT INTO audit_events(actor_id,action,target_id) VALUES(?,?,?)", actor.id, "edit-visit-booking", id);
+      this.broadcastVisits({ type: "visits.changed", booking: true, id, date: existing.date, changedAt: now });
+      const booking = this.sql.exec(
+        "SELECT id,visit_date AS date,group_number AS groupNumber,table_number AS tableNumber,booking_name AS bookingName,booking_id_number AS bookingIdNumber,visited_person_name AS visitedPersonName,one_time_visit AS oneTimeVisit,created_by_name AS createdBy,created_at AS createdAt,updated_at AS updatedAt FROM visit_bookings WHERE id=?",
+        id,
+      ).toArray()[0];
+      return json({ booking: { ...booking, oneTimeVisit: !!booking.oneTimeVisit } });
+    }
+
+    for (let tableNumber = 1; tableNumber <= 12; tableNumber += 1) {
+      const id = crypto.randomUUID();
+      this.sql.exec(
+        "INSERT INTO visit_bookings(id,visit_date,group_number,table_number,booking_name,booking_id_number,visited_person_name,one_time_visit,created_by,created_by_name,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(visit_date,group_number,table_number) DO NOTHING",
+        id, date, groupNumber, tableNumber, bookingName, bookingIdNumber, visitedPersonName, oneTimeVisit ? 1 : 0, actor.id, actorName, now, now,
+      );
+      const booking = this.sql.exec(
+        "SELECT id,visit_date AS date,group_number AS groupNumber,table_number AS tableNumber,booking_name AS bookingName,booking_id_number AS bookingIdNumber,visited_person_name AS visitedPersonName,one_time_visit AS oneTimeVisit,created_by_name AS createdBy,created_at AS createdAt,updated_at AS updatedAt FROM visit_bookings WHERE id=?",
+        id,
+      ).toArray()[0];
+      if (booking) {
+        this.sql.exec("INSERT INTO audit_events(actor_id,action,target_id) VALUES(?,?,?)", actor.id, "create-visit-booking", id);
+        this.broadcastVisits({ type: "visits.changed", booking: true, id, date, changedAt: now });
+        return json({ booking: { ...booking, oneTimeVisit: !!booking.oneTimeVisit } }, 201);
+      }
+    }
+    return json({ error: "Сите 12 маси за оваа група се резервирани." }, 409);
+  }
+
+  deleteVisitBooking(actor, id) {
+    const existing = this.sql.exec("SELECT id,visit_date AS date FROM visit_bookings WHERE id=?", id).toArray()[0];
+    if (!existing) return json({ error: "Резервацијата не е пронајдена." }, 404);
+    this.sql.exec("DELETE FROM visit_bookings WHERE id=?", id);
+    this.sql.exec("INSERT INTO audit_events(actor_id,action,target_id) VALUES(?,?,?)", actor.id, "delete-visit-booking", id);
+    this.broadcastVisits({ type: "visits.changed", booking: true, id, date: existing.date, deleted: true, changedAt: new Date().toISOString() });
+    return json({ ok: true });
   }
 
   async saveVisit(request, actor) {
