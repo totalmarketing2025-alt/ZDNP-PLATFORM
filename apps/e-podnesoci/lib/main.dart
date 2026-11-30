@@ -33,14 +33,14 @@ String formatLocalTimestamp(Object? value) {
 class IWorksAttribution extends StatelessWidget {
   const IWorksAttribution({super.key});
   @override
-  Widget build(BuildContext context) => Padding(
-        padding: const EdgeInsets.symmetric(vertical: 16),
+  Widget build(BuildContext context) => const Padding(
+        padding: EdgeInsets.symmetric(vertical: 16),
         child: Column(children: [
-          const Text('е‑Поднесоци е развиена и изработена од', textAlign: TextAlign.center,
-              style: const TextStyle(color: Color(0xFF637184), fontSize: 12)),
-          const SizedBox(height: 3),
-          const Text('I‑WORKS North Macedonia · www.i-works.com.co', textAlign: TextAlign.center,
-              style: const TextStyle(color: Color(0xFF102B46), fontWeight: FontWeight.w600, fontSize: 12)),
+          Text('е‑Поднесоци е развиена и изработена од', textAlign: TextAlign.center,
+              style: TextStyle(color: Color(0xFF637184), fontSize: 12)),
+          SizedBox(height: 3),
+          Text('I‑WORKS North Macedonia · www.i-works.com.co', textAlign: TextAlign.center,
+              style: TextStyle(color: Color(0xFF102B46), fontWeight: FontWeight.w600, fontSize: 12)),
         ]),
       );
 }
@@ -101,7 +101,7 @@ class _EPodnesociAppState extends State<EPodnesociApp> {
         locale: const Locale('mk', 'MK'),
         supportedLocales: const [Locale('mk', 'MK')],
         localizationsDelegates: const [
-          flutter_localizations.GlobalMaterialLocalizations.delegate,
+          GlobalMaterialLocalizations.delegate,
           flutter_localizations.GlobalWidgetsLocalizations.delegate,
         ],
         debugShowCheckedModeBanner: false,
