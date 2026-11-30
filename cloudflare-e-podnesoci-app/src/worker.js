@@ -52,6 +52,12 @@ async function readJson(request) {
 }
 function validUsername(value) { return typeof value === "string" && /^[a-zA-Z0-9_.-]{3,32}$/.test(value); }
 function cleanText(value, max) { return typeof value === "string" ? value.trim().slice(0, max) : ""; }
+function currentSkopjeDate(now = new Date()) {
+  const parts = Object.fromEntries(new Intl.DateTimeFormat("en-US", {
+    timeZone: "Europe/Skopje", year: "numeric", month: "2-digit", day: "2-digit",
+  }).formatToParts(now).filter((part) => part.type !== "literal").map((part) => [part.type, part.value]));
+  return parts.year + "-" + parts.month + "-" + parts.day;
+}
 
 export class EPodnesociStore {
   constructor(ctx, env) {
@@ -477,6 +483,7 @@ export class EPodnesociStore {
       || new Date(date + "T00:00:00Z").toISOString().slice(0, 10) !== date) {
       return json({ error: "Датумот не е валиден." }, 400);
     }
+    if (date < currentSkopjeDate()) return json({ error: "Не може да резервираш посета за датум што поминал." }, 400);
     const weekday = new Date(date + "T00:00:00Z").getUTCDay();
     const maxGroup = weekday === 0 || weekday === 6 ? 3 : 1;
     if (!Number.isInteger(groupNumber) || groupNumber < 1 || groupNumber > maxGroup) {
