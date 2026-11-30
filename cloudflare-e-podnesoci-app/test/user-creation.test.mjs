@@ -345,6 +345,12 @@ test("visit bookings reserve twelve tables per group and support shared edits", 
   });
   assert.equal(invalidWeekdayGroup.status, 400);
 
+  const pastDate = new Date(Date.now() - 2 * 86400000).toISOString().slice(0, 10);
+  const pastBooking = await send(store, "/api/visit-bookings", {
+    method: "POST", cookie, body: { ...payload, date: pastDate },
+  });
+  assert.equal(pastBooking.status, 400);
+
   const weekendGroup3 = { ...payload, date: "2026-12-06", groupNumber: 3, oneTimeVisit: false };
   for (let table = 1; table <= 12; table += 1) {
     const response = await send(store, "/api/visit-bookings", { method: "POST", cookie, body: weekendGroup3 });
