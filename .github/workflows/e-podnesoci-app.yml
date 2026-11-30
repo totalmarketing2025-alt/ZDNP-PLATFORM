@@ -87,14 +87,18 @@ jobs:
           channel: stable
           flutter-version: '3.16.9'
           cache: true
-      - name: Select Windows 7 compatible package versions
+      - name: Select Windows 7 compatible SDK, source, and packages
         shell: pwsh
         run: |
-          $path = "pubspec.yaml"
-          $text = Get-Content $path -Raw
-          $text = $text.Replace('flutter_secure_storage: ^11.2.0', 'flutter_secure_storage: 9.2.2')
-          $text = $text.Replace('flutter_lints: ^6.0.0', 'flutter_lints: 3.0.1')
-          Set-Content -Path $path -Value $text -NoNewline
+          $pubspec = Get-Content "pubspec.yaml" -Raw
+          $pubspec = $pubspec.Replace('>=3.13.0 <4.0.0', '>=3.2.0 <4.0.0')
+          $pubspec = $pubspec.Replace('  material_ui: ^1.8.0' + [Environment]::NewLine, '')
+          $pubspec = $pubspec.Replace('flutter_secure_storage: ^11.2.0', 'flutter_secure_storage: 9.2.2')
+          $pubspec = $pubspec.Replace('flutter_lints: ^6.0.0', 'flutter_lints: 3.0.1')
+          Set-Content -Path "pubspec.yaml" -Value $pubspec -NoNewline
+          $source = Get-Content "lib/main.dart" -Raw
+          $source = $source.Replace("import 'package:material_ui/material_ui.dart';", "import 'package:flutter/material.dart';")
+          Set-Content -Path "lib/main.dart" -Value $source -NoNewline
       - name: Generate Windows platform files
         run: flutter create --project-name zdnp_e_podnesoci --platforms=windows .
       - run: flutter pub get
