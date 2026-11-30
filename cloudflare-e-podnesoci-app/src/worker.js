@@ -103,6 +103,22 @@ export class EPodnesociStore {
         UNIQUE(visit_date, group_number, table_number)
       );
       CREATE INDEX IF NOT EXISTS visit_bookings_by_date ON visit_bookings(visit_date, group_number, table_number);
+      CREATE TABLE IF NOT EXISTS chat_conversations (
+        id TEXT PRIMARY KEY, type TEXT NOT NULL CHECK(type IN ('direct','group')),
+        title TEXT NOT NULL DEFAULT '', direct_key TEXT UNIQUE,
+        created_by TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS chat_conversations_updated ON chat_conversations(updated_at DESC);
+      CREATE TABLE IF NOT EXISTS chat_members (
+        conversation_id TEXT NOT NULL, user_id TEXT NOT NULL,
+        joined_at TEXT NOT NULL, PRIMARY KEY(conversation_id,user_id)
+      );
+      CREATE INDEX IF NOT EXISTS chat_members_user ON chat_members(user_id,conversation_id);
+      CREATE TABLE IF NOT EXISTS chat_messages (
+        id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL, sender_id TEXT NOT NULL,
+        body TEXT NOT NULL, created_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS chat_messages_recent ON chat_messages(conversation_id,created_at DESC);
       CREATE TABLE IF NOT EXISTS audit_events (
         id INTEGER PRIMARY KEY AUTOINCREMENT, actor_id TEXT NOT NULL,
         action TEXT NOT NULL, target_id TEXT, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
@@ -138,6 +154,7 @@ export class EPodnesociStore {
     const method = request.method.toUpperCase();
     let actor = null;
     try {
+      await this.ensureRetentionAlarm();
       if (path === "/api/health" && method === "GET") return json({ ok: true, service: "zdnp-e-podnesoci-app-api", storage: "durable-object-sqlite", serverTime: new Date().toISOString(), serverDate: currentSkopjeDate() });
 
       if (path === "/api/login" && method === "POST") return await this.login(request);
@@ -150,6 +167,7 @@ export class EPodnesociStore {
       actor = await this.current(request);
       if (!actor) return json({ error: "unauthorized" }, 401);
       if (path === "/api/visits/live" && method === "GET") return this.connectVisits(request, actor);
+      if (path === "/api/chat/live" && method === "GET") return this.connectChat(request, actor);
       if (method !== "GET" && method !== "HEAD") {
         const origin = request.headers.get("origin");
         if (origin && origin !== url.origin) return json({ error: "invalid origin" }, 403);
@@ -169,6 +187,20 @@ export class EPodnesociStore {
       const userAction = path.match(/^\/api\/users\/([a-f0-9-]{36})\/(disable|reset-password)$/i);
       if (userAction && method === "POST") return await this.userAction(request, actor, userAction[1], userAction[2]);
 
+
+      if (path === "/api/chat/users" && method === "GET") return this.listChatUsers(actor);
+      if (path === "/api/chat/conversations" && method === "GET") return this.listChatConversations(actor);
+      if (path === "/api/chat/conversations" && method === "POST") return await this.createChatConversation(request, actor);
+      const chatParts = path.split("/").filter(Boolean);
+      if (chatParts[0] === "api" && chatParts[1] === "chat" && chatParts[2] === "conversations" && chatParts.length >= 4) {
+        const conversationId = chatParts[3];
+        const action = chatParts[4] || "";
+        if (action === "join" && method === "POST") return this.joinChatGroup(actor, conversationId);
+        if (action === "leave" && method === "POST") return this.leaveChatGroup(actor, conversationId);
+        if (action === "messages" && method === "GET") return this.listChatMessages(actor, conversationId);
+        if (action === "messages" && method === "POST") return await this.sendChatMessage(request, actor, conversationId);
+        if (!action && method === "DELETE") return this.deleteChatGroup(actor, conversationId);
+      }
       if (path === "/api/requests" && method === "GET") return this.listRequests(actor, url);
       if (path === "/api/requests" && method === "POST") return await this.createRequest(request, actor);
       const decision = path.match(/^\/api\/requests\/([a-f0-9-]{36})\/decision$/i);
@@ -302,6 +334,7 @@ export class EPodnesociStore {
   }
 
   async listRequests(actor, url) {
+    this.sql.exec("DELETE FROM requests WHERE created_at < ?", new Date(Date.now() - 30 * 86400000).toISOString());
     const search = cleanText(url.searchParams.get("q") || "", 120).toLocaleLowerCase();
     const sourceRole = url.searchParams.get("sourceRole") || "all";
     if (sourceRole !== "all" && !SOURCE_ROLES.has(sourceRole)) {
@@ -347,6 +380,169 @@ export class EPodnesociStore {
       return searchable.includes(search);
     });
     return json({ requests: filtered });
+  }
+
+
+  async ensureRetentionAlarm() {
+    if (await this.ctx.storage.getAlarm() === null) {
+      await this.ctx.storage.setAlarm(Date.now() + 60 * 60 * 1000);
+    }
+  }
+
+  async alarm() {
+    const now = Date.now();
+    this.sql.exec("DELETE FROM requests WHERE created_at < ?", new Date(now - 30 * 86400000).toISOString());
+    this.sql.exec("DELETE FROM chat_messages WHERE created_at < ?", new Date(now - 7 * 86400000).toISOString());
+    const staleDirects = this.sql.exec(
+      "SELECT id FROM chat_conversations WHERE type='direct' AND updated_at < ?",
+      new Date(now - 7 * 86400000).toISOString(),
+    ).toArray();
+    for (const item of staleDirects) {
+      this.sql.exec("DELETE FROM chat_messages WHERE conversation_id=?", item.id);
+      this.sql.exec("DELETE FROM chat_members WHERE conversation_id=?", item.id);
+      this.sql.exec("DELETE FROM chat_conversations WHERE id=?", item.id);
+    }
+    await this.ctx.storage.setAlarm(now + 60 * 60 * 1000);
+  }
+
+  listChatUsers(actor) {
+    const users = this.sql.exec(
+      "SELECT id,username,display_name AS displayName,role FROM users WHERE enabled=1 AND id<>? ORDER BY display_name COLLATE NOCASE",
+      actor.id,
+    ).toArray();
+    if (actor.id !== "ngad") users.unshift({ id: "ngad", username: "NGAD", displayName: "NGAD", role: "admin" });
+    return json({ users });
+  }
+
+  listChatConversations(actor) {
+    const cutoff = new Date(Date.now() - 7 * 86400000).toISOString();
+    const conversations = this.sql.exec(
+      "SELECT c.id,c.type,c.title,c.created_at AS createdAt,c.updated_at AS updatedAt," +
+      "CASE WHEN m.user_id IS NULL THEN 0 ELSE 1 END AS joined," +
+      "(SELECT COUNT(*) FROM chat_members cm WHERE cm.conversation_id=c.id) AS memberCount," +
+      "CASE WHEN m.user_id IS NOT NULL THEN COALESCE((SELECT body FROM chat_messages msg WHERE msg.conversation_id=c.id AND msg.created_at>=? ORDER BY msg.created_at DESC LIMIT 1),'') ELSE '' END AS lastMessage," +
+      "CASE WHEN m.user_id IS NOT NULL THEN COALESCE((SELECT created_at FROM chat_messages msg WHERE msg.conversation_id=c.id AND msg.created_at>=? ORDER BY msg.created_at DESC LIMIT 1),'') ELSE '' END AS lastMessageAt " +
+      "FROM chat_conversations c LEFT JOIN chat_members m ON m.conversation_id=c.id AND m.user_id=? " +
+      "WHERE c.type='group' OR m.user_id IS NOT NULL ORDER BY c.updated_at DESC LIMIT 200",
+      cutoff, cutoff, actor.id,
+    ).toArray();
+    return json({ conversations });
+  }
+
+  async createChatConversation(request, actor) {
+    const body = await readJson(request);
+    const type = body?.type;
+    const now = new Date().toISOString();
+    if (type === "group") {
+      const title = cleanText(body?.title, 80);
+      if (title.length < 2) return json({ error: "Внеси име на групата (најмалку 2 знаци)." }, 400);
+      const id = crypto.randomUUID();
+      this.sql.exec("INSERT INTO chat_conversations(id,type,title,created_by,created_at,updated_at) VALUES(?,'group',?,?,?,?)", id, title, actor.id, now, now);
+      this.sql.exec("INSERT INTO chat_members(conversation_id,user_id,joined_at) VALUES(?,?,?)", id, actor.id, now);
+      this.sql.exec("INSERT INTO audit_events(actor_id,action,target_id) VALUES(?,?,?)", actor.id, "chat-group-create", id);
+      this.broadcastChat(id, { type: "conversation", conversationId: id, action: "created" });
+      return json({ id, type, title, joined: true }, 201);
+    }
+    if (type !== "direct") return json({ error: "Избери група или директен разговор." }, 400);
+    const peerId = cleanText(body?.peerUserId, 36);
+    if (!peerId || peerId === actor.id) return json({ error: "Избери друг корисник." }, 400);
+    const peer = peerId === "ngad" ? { id: "ngad" } :
+      this.sql.exec("SELECT id FROM users WHERE id=? AND enabled=1", peerId).toArray()[0];
+    if (!peer) return json({ error: "Корисникот не постои или е деактивиран." }, 404);
+    const directKey = [actor.id, peerId].sort().join(":");
+    let conversation = this.sql.exec("SELECT id FROM chat_conversations WHERE type='direct' AND direct_key=?", directKey).toArray()[0];
+    if (!conversation) {
+      const id = crypto.randomUUID();
+      this.sql.exec("INSERT INTO chat_conversations(id,type,title,direct_key,created_by,created_at,updated_at) VALUES(?,'direct','',?,?,?,?)", id, directKey, actor.id, now, now);
+      this.sql.exec("INSERT INTO chat_members(conversation_id,user_id,joined_at) VALUES(?,?,?)", id, actor.id, now);
+      this.sql.exec("INSERT INTO chat_members(conversation_id,user_id,joined_at) VALUES(?,?,?)", id, peerId, now);
+      conversation = { id };
+    }
+    this.broadcastChat(conversation.id, { type: "conversation", conversationId: conversation.id, action: "created" });
+    return json({ id: conversation.id, type: "direct", joined: true }, 201);
+  }
+
+  isChatMember(conversationId, userId) {
+    return !!this.sql.exec("SELECT 1 AS yes FROM chat_members WHERE conversation_id=? AND user_id=?", conversationId, userId).toArray()[0];
+  }
+
+  joinChatGroup(actor, conversationId) {
+    const conversation = this.sql.exec("SELECT id,type FROM chat_conversations WHERE id=?", conversationId).toArray()[0];
+    if (!conversation || conversation.type !== "group") return json({ error: "Групата не постои." }, 404);
+    const now = new Date().toISOString();
+    this.sql.exec("INSERT OR IGNORE INTO chat_members(conversation_id,user_id,joined_at) VALUES(?,?,?)", conversationId, actor.id, now);
+    this.broadcastChat(conversationId, { type: "members", conversationId, action: "joined" });
+    return json({ ok: true });
+  }
+
+  leaveChatGroup(actor, conversationId) {
+    const conversation = this.sql.exec("SELECT id,type FROM chat_conversations WHERE id=?", conversationId).toArray()[0];
+    if (!conversation || conversation.type !== "group") return json({ error: "Групата не постои." }, 404);
+    if (!this.isChatMember(conversationId, actor.id)) return json({ error: "Не си член на оваа група." }, 403);
+    this.sql.exec("DELETE FROM chat_members WHERE conversation_id=? AND user_id=?", conversationId, actor.id);
+    this.broadcastChat(conversationId, { type: "members", conversationId, action: "left" });
+    for (const socket of this.ctx.getWebSockets("chat")) {
+      const attachment = socket.deserializeAttachment();
+      if (attachment?.userId === actor.id) {
+        try { socket.send(JSON.stringify({ type: "members", conversationId, action: "left" })); } catch {}
+      }
+    }
+    return json({ ok: true });
+  }
+
+  deleteChatGroup(actor, conversationId) {
+    const conversation = this.sql.exec("SELECT id,type FROM chat_conversations WHERE id=?", conversationId).toArray()[0];
+    if (!conversation || conversation.type !== "group") return json({ error: "Групата не постои или не е групен разговор." }, 404);
+    if (!this.isChatMember(conversationId, actor.id)) return json({ error: "Само член на групата може да ја избрише." }, 403);
+    this.broadcastChat(conversationId, { type: "conversation", conversationId, action: "deleted" });
+    this.sql.exec("DELETE FROM chat_messages WHERE conversation_id=?", conversationId);
+    this.sql.exec("DELETE FROM chat_members WHERE conversation_id=?", conversationId);
+    this.sql.exec("DELETE FROM chat_conversations WHERE id=?", conversationId);
+    this.sql.exec("INSERT INTO audit_events(actor_id,action,target_id) VALUES(?,?,?)", actor.id, "chat-group-delete", conversationId);
+    return json({ ok: true });
+  }
+
+  listChatMessages(actor, conversationId) {
+    if (!this.isChatMember(conversationId, actor.id)) return json({ error: "Немаш пристап до овој разговор." }, 403);
+    const cutoff = new Date(Date.now() - 7 * 86400000).toISOString();
+    this.sql.exec("DELETE FROM chat_messages WHERE conversation_id=? AND created_at < ?", conversationId, cutoff);
+    const messages = this.sql.exec(
+      "SELECT m.id,m.sender_id AS senderId,COALESCE(u.display_name,CASE WHEN m.sender_id='ngad' THEN 'NGAD' ELSE 'Корисник' END) AS senderName,m.body,m.created_at AS createdAt " +
+      "FROM chat_messages m LEFT JOIN users u ON u.id=m.sender_id WHERE m.conversation_id=? AND m.created_at>=? ORDER BY m.created_at DESC LIMIT 200",
+      conversationId, cutoff,
+    ).toArray().reverse();
+    return json({ messages });
+  }
+
+  async sendChatMessage(request, actor, conversationId) {
+    if (!this.isChatMember(conversationId, actor.id)) return json({ error: "Немаш пристап до овој разговор." }, 403);
+    const body = await readJson(request);
+    const message = cleanText(body?.body, 4000);
+    if (!message) return json({ error: "Пораката не може да биде празна." }, 400);
+    const now = new Date().toISOString();
+    const id = crypto.randomUUID();
+    this.sql.exec("INSERT INTO chat_messages(id,conversation_id,sender_id,body,created_at) VALUES(?,?,?,?,?)", id, conversationId, actor.id, message, now);
+    this.sql.exec("UPDATE chat_conversations SET updated_at=? WHERE id=?", now, conversationId);
+    this.broadcastChat(conversationId, { type: "message", conversationId });
+    return json({ id, createdAt: now }, 201);
+  }
+
+  connectChat(request, actor) {
+    if ((request.headers.get("Upgrade") || "").toLowerCase() !== "websocket") return json({ error: "WebSocket upgrade required." }, 426);
+    const pair = new WebSocketPair();
+    const [client, server] = Object.values(pair);
+    server.serializeAttachment({ userId: actor.id });
+    this.ctx.acceptWebSocket(server, ["chat"]);
+    return new Response(null, { status: 101, webSocket: client });
+  }
+
+  broadcastChat(conversationId, event) {
+    const payload = JSON.stringify(event);
+    for (const socket of this.ctx.getWebSockets("chat")) {
+      const attachment = socket.deserializeAttachment();
+      if (!attachment?.userId || !this.isChatMember(conversationId, attachment.userId)) continue;
+      try { socket.send(payload); } catch { try { socket.close(1011, "chat broadcast failed"); } catch {} }
+    }
   }
 
   async createRequest(request, actor) {
