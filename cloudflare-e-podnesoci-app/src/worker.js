@@ -417,14 +417,17 @@ export class EPodnesociStore {
   listChatConversations(actor) {
     const cutoff = new Date(Date.now() - 7 * 86400000).toISOString();
     const conversations = this.sql.exec(
-      "SELECT c.id,c.type,c.title,c.created_at AS createdAt,c.updated_at AS updatedAt," +
+      "SELECT c.id,c.type," +
+      "CASE WHEN c.type='direct' THEN COALESCE((SELECT u.display_name FROM chat_members peer LEFT JOIN users u ON u.id=peer.user_id WHERE peer.conversation_id=c.id AND peer.user_id<>? LIMIT 1),'NGAD') ELSE c.title END AS title," +
+      "CASE WHEN c.type='direct' THEN COALESCE((SELECT peer.user_id FROM chat_members peer WHERE peer.conversation_id=c.id AND peer.user_id<>? LIMIT 1),'') ELSE '' END AS peerUserId," +
+      "c.created_at AS createdAt,c.updated_at AS updatedAt," +
       "CASE WHEN m.user_id IS NULL THEN 0 ELSE 1 END AS joined," +
       "(SELECT COUNT(*) FROM chat_members cm WHERE cm.conversation_id=c.id) AS memberCount," +
       "CASE WHEN m.user_id IS NOT NULL THEN COALESCE((SELECT body FROM chat_messages msg WHERE msg.conversation_id=c.id AND msg.created_at>=? ORDER BY msg.created_at DESC LIMIT 1),'') ELSE '' END AS lastMessage," +
       "CASE WHEN m.user_id IS NOT NULL THEN COALESCE((SELECT created_at FROM chat_messages msg WHERE msg.conversation_id=c.id AND msg.created_at>=? ORDER BY msg.created_at DESC LIMIT 1),'') ELSE '' END AS lastMessageAt " +
       "FROM chat_conversations c LEFT JOIN chat_members m ON m.conversation_id=c.id AND m.user_id=? " +
       "WHERE c.type='group' OR m.user_id IS NOT NULL ORDER BY c.updated_at DESC LIMIT 200",
-      cutoff, cutoff, actor.id,
+      actor.id, actor.id, cutoff, cutoff, actor.id,
     ).toArray();
     return json({ conversations });
   }
