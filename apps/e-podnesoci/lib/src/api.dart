@@ -206,14 +206,13 @@ class PortalApi {
     await post('/api/chat/conversations/$id/messages', {'body': body});
   }
 
-  Future<void> uploadChatAttachment(String id, file_picker.PlatformFile file, String caption) async {
-    final bytes = file.bytes;
+  Future<void> uploadChatAttachment(String id, Uint8List bytes, String fileName, String? mimeType, String caption) async {
     if (bytes == null || bytes.isEmpty) throw const ApiException('Не може да се прочита избраната датотека.');
     if (bytes.length > 10 * 1024 * 1024) throw const ApiException('Дозволени се прилози до 10 MB.');
     if (_sessionId == null) throw const ApiException('Сесијата е истечена.');
     final boundary = 'zdnp_' + DateTime.now().microsecondsSinceEpoch.toString();
-    final safeName = file.name.replaceAll(RegExp(r'[^A-Za-z0-9._ -]'), '_').replaceAll('"', '_');
-    final rawType = file.mimeType ?? 'application/octet-stream';
+    final safeName = fileName.replaceAll(RegExp(r'[^A-Za-z0-9._ -]'), '_').replaceAll('"', '_');
+    final rawType = mimeType ?? 'application/octet-stream';
     final contentType = RegExp(r'^[A-Za-z0-9.+-]+/[A-Za-z0-9.+-]+$').hasMatch(rawType)
         ? rawType
         : 'application/octet-stream';
