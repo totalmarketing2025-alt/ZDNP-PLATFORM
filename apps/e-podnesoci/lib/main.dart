@@ -2,6 +2,9 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_localizations/flutter_localizations.dart' as flutter_localizations;
+import 'package:pdf/pdf.dart';
+import 'package:pdf/widgets.dart' as pw;
+import 'package:printing/printing.dart';
 import 'package:material_ui/material_ui.dart';
 import 'src/api.dart';
 
@@ -213,7 +216,6 @@ class _LoginScreenState extends State<LoginScreen> {
               shrinkWrap: true,
               padding: const EdgeInsets.all(24),
               children: [
-                const TestBanner(),
                 const SizedBox(height: 20),
                 Card(
                   child: Padding(
@@ -1150,8 +1152,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
             child: ListView(
               padding: const EdgeInsets.all(20),
               children: [
-                const TestBanner(),
-                const SizedBox(height: 14),
                 Card(
                   color: const Color(0xFF102B46),
                   child: ListTile(
@@ -1354,6 +1354,168 @@ class _DashboardScreenState extends State<DashboardScreen> {
         ),
       );
 
+
+  Future<void> printRequest(Map<String, dynamic> item) async {
+    String value(String key, [String fallback = '—']) {
+      final raw = item[key]?.toString().trim() ?? '';
+      return raw.isEmpty ? fallback : raw;
+    }
+
+    final status = item['status']?.toString() ?? '';
+    final approved = status == 'approved' || status == 'forwarded';
+    final requestType = switch (item['requestType']?.toString()) {
+      'molba' => 'МОЛБА',
+      'baranje' => 'БАРАЊЕ',
+      'other' => 'ДРУГО БАРАЊЕ: ${value('otherRequestType')}',
+      _ => 'ПОДНЕСОК',
+    };
+    final regular = await PdfGoogleFonts.notoSansRegular();
+    final bold = await PdfGoogleFonts.notoSansBold();
+    final document = pw.Document(
+      theme: pw.ThemeData.withFont(base: regular, bold: bold),
+    );
+
+    pw.Widget field(String label, String content) => pw.Padding(
+          padding: const pw.EdgeInsets.symmetric(vertical: 5),
+          child: pw.Row(
+            crossAxisAlignment: pw.CrossAxisAlignment.start,
+            children: [
+              pw.SizedBox(
+                width: 145,
+                child: pw.Text(label, style: pw.TextStyle(font: bold, fontSize: 10)),
+              ),
+              pw.Expanded(child: pw.Text(content, style: const pw.TextStyle(fontSize: 10))),
+            ],
+          ),
+        );
+
+    String answer(String key) => switch (item[key]?.toString()) {
+          'yes' => 'Да',
+          'no' => 'Не',
+          _ => 'Не е проверено',
+        };
+
+    document.addPage(pw.MultiPage(
+      pageFormat: PdfPageFormat.a4,
+      margin: const pw.EdgeInsets.all(42),
+      build: (context) => [
+        pw.Text('ЗДНП · е-ПОДНЕСОЦИ',
+            style: pw.TextStyle(font: bold, fontSize: 19, color: PdfColors.blueGrey900)),
+        pw.SizedBox(height: 3),
+        pw.Text('Нов почеток – Скопје · Идризово',
+            style: const pw.TextStyle(fontSize: 10, color: PdfColors.blueGrey700)),
+        pw.Divider(color: PdfColors.teal700, thickness: 2, height: 24),
+        pw.Text(requestType,
+            style: pw.TextStyle(font: bold, fontSize: 17, color: PdfColors.blueGrey900)),
+        pw.SizedBox(height: 10),
+        field('Број на поднесок', value('requestNumber')),
+        field('Поднесено од', '${value('createdByName')} · ${value('createdByRole')}'),
+        field('Датум и време на поднесување', formatLocalTimestamp(item['createdAt'])),
+        if (approved)
+          pw.Container(
+            width: double.infinity,
+            margin: const pw.EdgeInsets.symmetric(vertical: 10),
+            padding: const pw.EdgeInsets.all(12),
+            decoration: pw.BoxDecoration(
+              color: PdfColors.green100,
+              border: pw.Border.all(color: PdfColors.green700, width: 1.5),
+              borderRadius: pw.BorderRadius.circular(6),
+            ),
+            child: pw.Column(
+              crossAxisAlignment: pw.CrossAxisAlignment.start,
+              children: [
+                pw.Text('ОДОБРЕНО ОД ДИРЕКТОР',
+                    style: pw.TextStyle(font: bold, fontSize: 13, color: PdfColors.green900)),
+                pw.SizedBox(height: 3),
+                pw.Text('Одлука донесена: ${formatLocalTimestamp(item['decidedAt'])}',
+                    style: const pw.TextStyle(fontSize: 10)),
+                if (status == 'forwarded')
+                  pw.Text('Препратено до: ${(item['recipientRoles'] as List<dynamic>? ?? const []).map((r) => roles[r.toString()] ?? r.toString()).join(', ')}',
+                      style: const pw.TextStyle(fontSize: 10)),
+              ],
+            ),
+          )
+        else
+          pw.Container(
+            width: double.infinity,
+            margin: const pw.EdgeInsets.symmetric(vertical: 10),
+            padding: const pw.EdgeInsets.all(10),
+            decoration: pw.BoxDecoration(
+              color: status == 'rejected' ? PdfColors.red50 : PdfColors.orange50,
+              border: pw.Border.all(color: status == 'rejected' ? PdfColors.red700 : PdfColors.orange700),
+              borderRadius: pw.BorderRadius.circular(6),
+            ),
+            child: pw.Text(
+              status == 'rejected' ? 'ОДБИЕНО ОД ДИРЕКТОР' : 'ЧЕКА ОДЛУКА ОД ДИРЕКТОР',
+              style: pw.TextStyle(font: bold, fontSize: 12,
+                  color: status == 'rejected' ? PdfColors.red900 : PdfColors.orange900),
+            ),
+          ),
+        pw.SizedBox(height: 4),
+        pw.Text('ПОДАТОЦИ ЗА ПОДНОСИТЕЛОТ',
+            style: pw.TextStyle(font: bold, fontSize: 12, color: PdfColors.blueGrey900)),
+        pw.Divider(height: 14),
+        field('Име и презиме', value('applicantName')),
+        field('ID број', value('applicantId')),
+        field('Крило / одделение', value('applicantWing')),
+        pw.SizedBox(height: 8),
+        pw.Text('СОДРЖИНА НА ПОДНЕСОКОТ',
+            style: pw.TextStyle(font: bold, fontSize: 12, color: PdfColors.blueGrey900)),
+        pw.Divider(height: 14),
+        pw.Text(value('body'), style: const pw.TextStyle(fontSize: 11, lineSpacing: 4)),
+        pw.SizedBox(height: 14),
+        pw.Text('ПРАШАЛНИК',
+            style: pw.TextStyle(font: bold, fontSize: 12, color: PdfColors.blueGrey900)),
+        pw.Divider(height: 14),
+        field('Право на барање', answer('rightToRequest')),
+        field('Рапорт / санкција', answer('reportOrSanction')),
+        field('Активна забрана', answer('activeBan')),
+        if (item['oneTimeVisit'] == true)
+          field(
+            'Еднократна посета',
+            item['noPreviousOneTimeVisit'] == true
+                ? 'Да · нема претходна реализирана посета'
+                : 'Да · последна реализирана посета: ${value('lastOneTimeVisit')}',
+          ),
+        if ((item['directorNote']?.toString().trim() ?? '').isNotEmpty) ...[
+          pw.SizedBox(height: 12),
+          pw.Text('ЗАБЕЛЕШКА / ОДГОВОР ОД ДИРЕКТОР',
+              style: pw.TextStyle(font: bold, fontSize: 12, color: PdfColors.blueGrey900)),
+          pw.Divider(height: 14),
+          pw.Text(value('directorNote'), style: const pw.TextStyle(fontSize: 10, lineSpacing: 3)),
+        ],
+        pw.SizedBox(height: 28),
+        pw.Row(
+          crossAxisAlignment: pw.CrossAxisAlignment.start,
+          children: [
+            pw.Expanded(child: pw.Column(children: [
+              pw.Divider(),
+              pw.Text('Подносител', style: const pw.TextStyle(fontSize: 9)),
+            ])),
+            pw.SizedBox(width: 40),
+            pw.Expanded(child: pw.Column(children: [
+              pw.Divider(),
+              pw.Text('Директор', style: const pw.TextStyle(fontSize: 9)),
+            ])),
+          ],
+        ),
+        pw.SizedBox(height: 20),
+        pw.Divider(color: PdfColors.grey400),
+        pw.Align(
+          alignment: pw.Alignment.center,
+          child: pw.Text('е‑Поднесоци е развиена и изработена од I‑WORKS North Macedonia · www.i-works.com.co',
+              textAlign: pw.TextAlign.center,
+              style: const pw.TextStyle(fontSize: 8, color: PdfColors.blueGrey700)),
+        ),
+      ],
+    ));
+
+    await Printing.layoutPdf(
+      name: '${value('requestNumber', 'epodnesok')}.pdf',
+      onLayout: (_) async => document.save(),
+    );
+  }
+
   Widget requestCard(Map<String, dynamic> item) {
     final requestType = switch (item['requestType']?.toString()) {
       'molba' => 'Молба',
@@ -1438,6 +1600,24 @@ class _DashboardScreenState extends State<DashboardScreen> {
               child: Text('Одговор од директор: ${item['directorNote']}'),
             ),
           ],
+          Align(
+            alignment: Alignment.centerRight,
+            child: OutlinedButton.icon(
+              onPressed: () async {
+                try {
+                  await printRequest(item);
+                } catch (_) {
+                  if (mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(content: Text('Печатењето не успеа. Обиди се повторно.')),
+                    );
+                  }
+                }
+              },
+              icon: const Icon(Icons.print_outlined),
+              label: const Text('Печати поднесок'),
+            ),
+          ),
           if (role == 'director' && pending)
             Align(
               alignment: Alignment.centerRight,
@@ -1935,26 +2115,3 @@ class _VisitsCalendarState extends State<VisitsCalendar> {
   }
 }
 
-class TestBanner extends StatelessWidget {
-  const TestBanner({super.key});
-  @override
-  Widget build(BuildContext context) => const Card(
-        color: Color(0xFFFFF3D8),
-        child: Padding(
-          padding: EdgeInsets.all(14),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Icon(Icons.warning_amber_rounded, color: Color(0xFF8B5A00)),
-              SizedBox(width: 10),
-              Expanded(
-                child: Text(
-                  'ТЕСТ СИСТЕМ — не внесувај вистински лични или службени податоци.',
-                  style: TextStyle(color: Color(0xFF664300)),
-                ),
-              ),
-            ],
-          ),
-        ),
-      );
-}
