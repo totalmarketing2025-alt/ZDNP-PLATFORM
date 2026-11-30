@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:material_ui/material_ui.dart';
 import 'src/api.dart';
 
@@ -14,6 +15,35 @@ const roles = <String, String>{
 };
 const sourceRoles = {'closed_unit', 'open_unit', 'semi_open_unit'};
 const receiverRoles = {'main_gate', 'visitation'};
+
+String formatLocalTimestamp(Object? value) {
+  if (value is! String || value.isEmpty) return '';
+  try {
+    final date = DateTime.parse(value).toLocal();
+    final day = date.day.toString().padLeft(2, '0');
+    final month = date.month.toString().padLeft(2, '0');
+    final hour = date.hour.toString().padLeft(2, '0');
+    final minute = date.minute.toString().padLeft(2, '0');
+    return '$day.$month.${date.year} $hour:$minute';
+  } catch (_) {
+    return value;
+  }
+}
+
+class IWorksAttribution extends StatelessWidget {
+  const IWorksAttribution({super.key});
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.symmetric(vertical: 16),
+        child: Column(children: [
+          const Text('е‑Поднесоци е развиена и изработена од', textAlign: TextAlign.center,
+              style: TextStyle(color: Color(0xFF637184), fontSize: 12)),
+          const SizedBox(height: 3),
+          const Text('I‑WORKS North Macedonia · www.i-works.com.co', textAlign: TextAlign.center,
+              style: TextStyle(color: Color(0xFF102B46), fontWeight: FontWeight.w600, fontSize: 12)),
+        ]),
+      );
+}
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -68,6 +98,13 @@ class _EPodnesociAppState extends State<EPodnesociApp> {
   @override
   Widget build(BuildContext context) => MaterialApp(
         title: 'е-ПОДНЕСОЦИ · Идризово',
+        locale: const Locale('mk', 'MK'),
+        supportedLocales: const [Locale('mk', 'MK')],
+        localizationsDelegates: const [
+          GlobalMaterialLocalizations.delegate,
+          GlobalWidgetsLocalizations.delegate,
+          GlobalCupertinoLocalizations.delegate,
+        ],
         debugShowCheckedModeBanner: false,
         theme: ThemeData(
           useMaterial3: true,
@@ -247,6 +284,7 @@ class _LoginScreenState extends State<LoginScreen> {
                 const Text('Пристап имаат само корисници со доделена сметка.',
                     textAlign: TextAlign.center,
                     style: TextStyle(color: Color(0xFF637184))),
+                 const IWorksAttribution(),
               ],
             ),
           ),
@@ -1184,6 +1222,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   else
                     ...requests.map((raw) =>
                         requestCard(Map<String, dynamic>.from(raw as Map))),
+                  const IWorksAttribution(),
                 ],
               ],
             ),
@@ -1366,7 +1405,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
               ),
             ],
           ),
-          Text('${item['requestNumber'] ?? ''} · ${item['createdByName'] ?? ''} (${item['createdByRole'] ?? ''}) · ${item['createdAt'] ?? ''}',
+          Text('${item['requestNumber'] ?? ''} · ${item['createdByName'] ?? ''} (${item['createdByRole'] ?? ''}) · ${formatLocalTimestamp(item['createdAt'])}',
               style: Theme.of(context).textTheme.bodySmall),
           if (requestType.isNotEmpty) ...[
             const SizedBox(height: 10),
