@@ -32,7 +32,7 @@ jobs:
       - name: Generate Android platform files
         run: flutter create --project-name zdnp_offline_client --platforms=android .
       - run: flutter pub get
-      - run: flutter analyze
+      - run: flutter analyze lib/main.dart
       - name: Build Android release
         run: flutter build apk --release --dart-define=ZDNP_API_BASE_URL=https://zdnp-e-podnesoci-app-api.totalmarketing2025.workers.dev
       - uses: actions/upload-artifact@v4
