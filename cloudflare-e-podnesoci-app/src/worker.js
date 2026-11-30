@@ -144,10 +144,13 @@ export class EPodnesociStore {
       ["one_time_visit", "INTEGER NOT NULL DEFAULT 0"],
       ["no_previous_one_time_visit", "INTEGER NOT NULL DEFAULT 0"],
       ["last_one_time_visit", "TEXT"],
+      ["offline_id", "TEXT"],
+      ["offline_created_at", "TEXT"],
     ];
     for (const [column, definition] of requestColumnMigrations) {
       if (!requestColumns.has(column)) this.sql.exec(`ALTER TABLE requests ADD COLUMN ${column} ${definition}`);
     }
+    this.sql.exec("CREATE UNIQUE INDEX IF NOT EXISTS requests_offline_id_unique ON requests(offline_id) WHERE offline_id IS NOT NULL");
   }
 
   async fetch(request) {
@@ -373,6 +376,7 @@ export class EPodnesociStore {
       rightToRequest: row.right_to_request, reportOrSanction: row.report_or_sanction, activeBan: row.active_ban,
       oneTimeVisit: !!row.one_time_visit, noPreviousOneTimeVisit: !!row.no_previous_one_time_visit,
       lastOneTimeVisit: row.last_one_time_visit,
+      offlineCreatedAt: row.offline_created_at,
       createdAt: row.created_at, updatedAt: row.updated_at, decidedAt: row.decided_at,
       forwardedAt: row.forwarded_at,
       createdByName: names.get(row.created_by)?.display_name || "Корисник",
@@ -645,6 +649,8 @@ export class EPodnesociStore {
     const oneTimeVisit = body?.oneTimeVisit === true;
     const noPreviousOneTimeVisit = body?.noPreviousOneTimeVisit === true;
     const lastOneTimeVisit = typeof body?.lastOneTimeVisit === "string" ? body.lastOneTimeVisit : "";
+    const offlineId = body?.offlineId == null ? "" : cleanText(body.offlineId, 32).toLowerCase();
+    const offlineCreatedAt = body?.offlineCreatedAt == null ? "" : cleanText(body.offlineCreatedAt, 40);
     const validDate = (value) => /^\d{4}-\d{2}-\d{2}$/.test(value)
       && Number.isFinite(Date.parse(value + "T00:00:00Z"))
       && new Date(value + "T00:00:00Z").toISOString().slice(0, 10) === value;
@@ -657,8 +663,15 @@ export class EPodnesociStore {
       || !answers.every(validAnswer)
       || (oneTimeVisit && !noPreviousOneTimeVisit && !validDate(lastOneTimeVisit))
       || (oneTimeVisit && noPreviousOneTimeVisit && lastOneTimeVisit)
-      || (!oneTimeVisit && (noPreviousOneTimeVisit || lastOneTimeVisit))) {
+      || (!oneTimeVisit && (noPreviousOneTimeVisit || lastOneTimeVisit))
+      || (offlineId && !/^[a-f0-9]{32}$/.test(offlineId))
+      || (!!offlineId !== !!offlineCreatedAt)
+      || (offlineCreatedAt && !Number.isFinite(Date.parse(offlineCreatedAt)))) {
       return json({ error: "Пополнете ги задолжителните податоци, прашањата и податокот за еднократната посета." }, 400);
+    }
+    if (offlineId) {
+      const alreadyUploaded = this.sql.exec("SELECT id FROM requests WHERE offline_id=?", offlineId).toArray()[0];
+      if (alreadyUploaded) return json({ duplicate: true });
     }
     const typeLabels = { molba: "Молба", baranje: "Барање", other: "Друго барање" };
     const title = (requestType === "other"
@@ -668,11 +681,12 @@ export class EPodnesociStore {
     const now = new Date().toISOString();
     const requestNumber = "EP-" + now.slice(0, 4) + "-" + randomHex(4).toUpperCase();
     this.sql.exec(
-      "INSERT INTO requests(id,request_number,created_by,title,body,status,created_at,updated_at,request_type,other_request_type,applicant_name,applicant_id,applicant_wing,right_to_request,report_or_sanction,active_ban,one_time_visit,no_previous_one_time_visit,last_one_time_visit) VALUES(?,?,?,?,?,'pending_director',?,?,?,?,?,?,?,?,?,?,?,?,?)",
+      "INSERT INTO requests(id,request_number,created_by,title,body,status,created_at,updated_at,request_type,other_request_type,applicant_name,applicant_id,applicant_wing,right_to_request,report_or_sanction,active_ban,one_time_visit,no_previous_one_time_visit,last_one_time_visit,offline_id,offline_created_at) VALUES(?,?,?,?,?,'pending_director',?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
       id, requestNumber, actor.id, title, message, now, now, requestType, otherRequestType,
       applicantName, applicantId, applicantWing, body.rightToRequest, body.reportOrSanction,
       body.activeBan, oneTimeVisit ? 1 : 0, noPreviousOneTimeVisit ? 1 : 0,
       oneTimeVisit && !noPreviousOneTimeVisit ? lastOneTimeVisit : null,
+      offlineId || null, offlineCreatedAt || null,
     );
     this.sql.exec("INSERT INTO audit_events(actor_id,action,target_id) VALUES(?,?,?)", actor.id, "submit-request", id);
     return json({ id, requestNumber, status: "pending_director" }, 201);
