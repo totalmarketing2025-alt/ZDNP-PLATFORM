@@ -2086,7 +2086,7 @@ class _VisitsCalendarState extends State<VisitsCalendar> {
       await widget.api.deleteVisit(item['id'].toString());
       await refreshVisits();
     } on ApiException catch (e) {
-      if (mounted) ScaffoldMessenger.of(dialogContext).showSnackBar(SnackBar(content: Text(e.message)));
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
     }
   }
 
