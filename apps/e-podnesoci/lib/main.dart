@@ -1,7 +1,9 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter_localizations/flutter_localizations.dart' as flutter_localizations;
+import 'package:file_picker/file_picker.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
@@ -319,6 +321,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
   bool searchingRequests = false;
   String? requestSearchError;
   bool promptedPassword = false;
+  bool showVisits = false;
 
   String get role => widget.user['role']?.toString() ?? '';
   bool get admin => role == 'admin';
@@ -1123,14 +1126,23 @@ class _DashboardScreenState extends State<DashboardScreen> {
         '';
     return Scaffold(
       appBar: AppBar(
-        title: Row(
-          children: [
-            Image.asset('assets/zdnp-idrizovo-emblem.png',
-                width: 42, height: 42, fit: BoxFit.contain),
-            const SizedBox(width: 10),
-            const Text('Идризово'),
-          ],
-        ),
+        leading: showVisits
+            ? IconButton(
+                tooltip: 'Назад',
+                onPressed: () => setState(() => showVisits = false),
+                icon: const Icon(Icons.arrow_back),
+              )
+            : null,
+        title: showVisits
+            ? const Text('Посети')
+            : Row(
+                children: [
+                  Image.asset('assets/zdnp-idrizovo-emblem.png',
+                      width: 42, height: 42, fit: BoxFit.contain),
+                  const SizedBox(width: 10),
+                  const Text('Идризово'),
+                ],
+              ),
         actions: [
           IconButton(
             tooltip: 'Промени лозинка',
@@ -1144,7 +1156,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
           ),
         ],
       ),
-      body: Center(
+      body: showVisits
+          ? visitsPage()
+          : Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 1050),
           child: RefreshIndicator(
@@ -1168,7 +1182,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   ),
                 ),
                 const SizedBox(height: 12),
-                VisitsCalendar(api: widget.api),
+                visitsTile(),
                 const SizedBox(height: 12),
                 if (admin || source)
                   Align(
@@ -1230,6 +1244,36 @@ class _DashboardScreenState extends State<DashboardScreen> {
       ),
     );
   }
+
+  Widget visitsTile() => Card(
+        clipBehavior: Clip.antiAlias,
+        child: ListTile(
+          contentPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
+          leading: const CircleAvatar(
+            backgroundColor: Color(0xFFE4F1EF),
+            child: Icon(Icons.calendar_month_outlined, color: Color(0xFF147A70)),
+          ),
+          title: const Text('Посети', style: TextStyle(fontWeight: FontWeight.w700)),
+          subtitle: const Text(
+            'Отвори календар во живо · 12 маси и групи според денот',
+          ),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: () => setState(() => showVisits = true),
+        ),
+      );
+
+  Widget visitsPage() => Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 1050),
+          child: ListView(
+            padding: const EdgeInsets.all(20),
+            children: [
+              VisitsCalendar(api: widget.api),
+              const IWorksAttribution(),
+            ],
+          ),
+        ),
+      );
 
   Widget userDirectory() => Card(
         child: Padding(
@@ -1355,7 +1399,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
       );
 
 
-  Future<void> printRequest(Map<String, dynamic> item) async {
+  Future<Uint8List> buildRequestPdf(Map<String, dynamic> item) async {
     String value(String key, [String fallback = '—']) {
       final raw = item[key]?.toString().trim() ?? '';
       return raw.isEmpty ? fallback : raw;
@@ -1510,9 +1554,33 @@ class _DashboardScreenState extends State<DashboardScreen> {
       ],
     ));
 
+    return document.save();
+  }
+
+  Future<void> printRequest(Map<String, dynamic> item) async {
+    final bytes = await buildRequestPdf(item);
+    final number = item['requestNumber']?.toString() ?? 'epodnesok';
     await Printing.layoutPdf(
-      name: '${value('requestNumber', 'epodnesok')}.pdf',
-      onLayout: (_) async => document.save(),
+      name: '$number.pdf',
+      onLayout: (_) async => bytes,
+    );
+  }
+
+  Future<void> downloadRequest(Map<String, dynamic> item) async {
+    final bytes = await buildRequestPdf(item);
+    final number = (item['requestNumber']?.toString() ?? 'epodnesok')
+        .replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '_');
+    final saved = await FilePicker.saveFile(
+      fileName: '$number.pdf',
+      bytes: bytes,
+      mimeType: 'application/pdf',
+      type: FileType.custom,
+      dialogTitle: 'Зачувај поднесок како PDF',
+      allowedExtensions: const ['pdf'],
+    );
+    if (!mounted || saved == null) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('PDF документот е зачуван.')),
     );
   }
 
@@ -1602,20 +1670,41 @@ class _DashboardScreenState extends State<DashboardScreen> {
           ],
           Align(
             alignment: Alignment.centerRight,
-            child: OutlinedButton.icon(
-              onPressed: () async {
-                try {
-                  await printRequest(item);
-                } catch (_) {
-                  if (mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(content: Text('Печатењето не успеа. Обиди се повторно.')),
-                    );
-                  }
-                }
-              },
-              icon: const Icon(Icons.print_outlined),
-              label: const Text('Печати поднесок'),
+            child: Wrap(
+              alignment: WrapAlignment.end,
+              spacing: 8,
+              children: [
+                OutlinedButton.icon(
+                  onPressed: () async {
+                    try {
+                      await downloadRequest(item);
+                    } catch (_) {
+                      if (mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(content: Text('Преземањето не успеа. Обиди се повторно.')),
+                        );
+                      }
+                    }
+                  },
+                  icon: const Icon(Icons.download_outlined),
+                  label: const Text('Преземи PDF'),
+                ),
+                OutlinedButton.icon(
+                  onPressed: () async {
+                    try {
+                      await printRequest(item);
+                    } catch (_) {
+                      if (mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(content: Text('Печатењето не успеа. Обиди се повторно.')),
+                        );
+                      }
+                    }
+                  },
+                  icon: const Icon(Icons.print_outlined),
+                  label: const Text('Печати поднесок'),
+                ),
+              ],
             ),
           ),
           if (role == 'director' && pending)
