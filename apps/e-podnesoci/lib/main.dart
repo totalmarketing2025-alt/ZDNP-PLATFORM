@@ -2086,7 +2086,7 @@ class _VisitsCalendarState extends State<VisitsCalendar> {
       await widget.api.deleteVisit(item['id'].toString());
       await refreshVisits();
     } on ApiException catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+      if (mounted) ScaffoldMessenger.of(dialogContext).showSnackBar(SnackBar(content: Text(e.message)));
     }
   }
 
@@ -2637,7 +2637,7 @@ class _ChatThreadPageState extends State<ChatThreadPage> with WidgetsBindingObse
                     TextButton(onPressed: () => Navigator.pop(selectionContext), child: const Text('Откажи')),
                     FilledButton(
                       onPressed: selected.isEmpty ? null : () => Navigator.pop(selectionContext, selected.toList()),
-                      child: Text('Додај (' + selected.length.toString() + ')'),
+                      child: Text('Додај (${selected.length})'),
                     ),
                   ],
                 ),
@@ -2660,7 +2660,7 @@ class _ChatThreadPageState extends State<ChatThreadPage> with WidgetsBindingObse
 
           return StatefulBuilder(
             builder: (dialogContext, setDialogState) => AlertDialog(
-              title: Text('Членови · ' + members.length.toString()),
+              title: Text('Членови · ${members.length}'),
               content: SizedBox(
                 width: 440,
                 height: 420,
@@ -2698,7 +2698,7 @@ class _ChatThreadPageState extends State<ChatThreadPage> with WidgetsBindingObse
                                     return ListTile(
                                       leading: const CircleAvatar(child: Icon(Icons.person_outline)),
                                       title: Text(name),
-                                      subtitle: Text(details + (memberId == creatorId ? ' · Креирач' : '')),
+                                      subtitle: Text('$details${memberId == creatorId ? ' · Креирач' : ''}'),
                                       trailing: removable
                                           ? IconButton(
                                               tooltip: 'Отстрани член',
@@ -2710,7 +2710,7 @@ class _ChatThreadPageState extends State<ChatThreadPage> with WidgetsBindingObse
                                                         context: dialogContext,
                                                         builder: (confirmContext) => AlertDialog(
                                                           title: const Text('Отстрани член?'),
-                                                          content: Text('Корисникот „' + name + '“ ќе биде отстранет од групата и ќе го изгуби пристапот до неа.'),
+                                                          content: Text('Корисникот „$name“ ќе биде отстранет од групата и ќе го изгуби пристапот до неа.'),
                                                           actions: [
                                                             TextButton(onPressed: () => Navigator.pop(confirmContext, false), child: const Text('Откажи')),
                                                             FilledButton(onPressed: () => Navigator.pop(confirmContext, true), child: const Text('Отстрани')),
