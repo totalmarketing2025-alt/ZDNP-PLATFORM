@@ -138,7 +138,7 @@ export class EPodnesociStore {
     const method = request.method.toUpperCase();
     let actor = null;
     try {
-      if (path === "/api/health" && method === "GET") return json({ ok: true, service: "zdnp-e-podnesoci-app-api", storage: "durable-object-sqlite" });
+      if (path === "/api/health" && method === "GET") return json({ ok: true, service: "zdnp-e-podnesoci-app-api", storage: "durable-object-sqlite", serverTime: new Date().toISOString(), serverDate: currentSkopjeDate() });
 
       if (path === "/api/login" && method === "POST") return await this.login(request);
       if (path === "/api/logout" && method === "POST") {
