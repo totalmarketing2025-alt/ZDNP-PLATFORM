@@ -1500,6 +1500,20 @@ class _VisitsCalendarState extends State<VisitsCalendar> {
   String formatDate(DateTime date) =>
       '${date.day.toString().padLeft(2, '0')}.${date.month.toString().padLeft(2, '0')}.${date.year}';
 
+  Future<void> chooseCalendarDate() async {
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: weekStart,
+      firstDate: DateTime(2000),
+      lastDate: DateTime(DateTime.now().year + 5),
+      helpText: 'Избери датум за календарот',
+    );
+    if (picked == null || !mounted) return;
+    setState(() => weekStart = DateTime(
+      picked.year, picked.month, picked.day - picked.weekday + 1));
+    await refreshVisits();
+  }
+
   String weekLabel() {
     final end = weekStart.add(const Duration(days: 6));
     return '${formatDate(weekStart)} – ${formatDate(end)}';
@@ -1652,6 +1666,12 @@ class _VisitsCalendarState extends State<VisitsCalendar> {
     if (saved == true) await refreshVisits();
   }
 
+  bool _isPastDate(DateTime date) {
+    final today = DateTime.now();
+    return DateTime(date.year, date.month, date.day)
+        .isBefore(DateTime(today.year, today.month, today.day));
+  }
+
   Widget bookingSection(DateTime date, int groupNumber) {
     final items = bookingsFor(date, groupNumber);
     final byTable = <int, Map<String, dynamic>>{
@@ -1662,9 +1682,11 @@ class _VisitsCalendarState extends State<VisitsCalendar> {
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(children: [
           Expanded(child: Text('Маси · ${items.length}/12 резервирани', style: const TextStyle(fontWeight: FontWeight.w600))),
-          TextButton.icon(onPressed: () => editBooking(date: date, groupNumber: groupNumber),
+          TextButton.icon(onPressed: _isPastDate(date) ? null : () => editBooking(date: date, groupNumber: groupNumber),
             icon: const Icon(Icons.add, size: 18), label: const Text('Закажи посета')),
         ]),
+        if (_isPastDate(date))
+          const Padding(padding: EdgeInsets.only(bottom: 6), child: Text('Резервација може да се направи за денес или иден датум.', style: TextStyle(color: Color(0xFF637184), fontSize: 12))),
         Wrap(spacing: 6, runSpacing: 4, children: List.generate(12, (index) {
           final table = index + 1;
           final item = byTable[table];
@@ -1675,8 +1697,8 @@ class _VisitsCalendarState extends State<VisitsCalendar> {
           return ActionChip(
             avatar: Icon(occupied ? Icons.event_seat : Icons.event_seat_outlined, size: 16),
             label: Text(occupied ? '$table · $shortName${oneTime ? ' · 1×' : ''}' : '$table · Слободна'),
-            tooltip: occupied ? 'Маса $table · $name · ID ${item['bookingIdNumber']} · Посета кај: ${item['visitedPersonName']}${oneTime ? ' · еднократна' : ''}' : 'Маса $table е слободна',
-            onPressed: () => editBooking(date: date, groupNumber: groupNumber, item: item),
+            tooltip: occupied ? 'Маса $table · $name · ID ${item['bookingIdNumber']} · Посета кај: ${item['visitedPersonName']}${oneTime ? ' · еднократна' : ''} · Запишано: ${formatLocalTimestamp(item['createdAt'])}' : 'Маса $table е слободна',
+            onPressed: _isPastDate(date) ? null : () => editBooking(date: date, groupNumber: groupNumber, item: item),
           );
         })),
       ]),
@@ -1869,7 +1891,12 @@ class _VisitsCalendarState extends State<VisitsCalendar> {
             const SizedBox(height: 8),
             Row(children: [
               IconButton(onPressed: () { setState(() => weekStart = weekStart.subtract(const Duration(days: 7))); refreshVisits(); }, icon: const Icon(Icons.chevron_left)),
-              Expanded(child: Text(weekLabel(), textAlign: TextAlign.center, style: Theme.of(context).textTheme.titleSmall)),
+              Expanded(child: TextButton.icon(
+                 onPressed: chooseCalendarDate,
+                 icon: const Icon(Icons.calendar_month_outlined, size: 18),
+                 label: Text(weekLabel(), maxLines: 1, overflow: TextOverflow.ellipsis,
+                     textAlign: TextAlign.center, style: Theme.of(context).textTheme.titleSmall),
+               )),
               IconButton(onPressed: () { setState(() => weekStart = weekStart.add(const Duration(days: 7))); refreshVisits(); }, icon: const Icon(Icons.chevron_right)),
               IconButton(tooltip: 'Оваа недела', onPressed: () { final now = DateTime.now(); setState(() => weekStart = DateTime(now.year, now.month, now.day - now.weekday + 1)); refreshVisits(); }, icon: const Icon(Icons.today_outlined)),
             ]),
