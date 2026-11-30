@@ -2,7 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:file_picker/file_picker.dart';
+import 'package:file_picker/file_picker.dart' as file_picker;
 
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
@@ -206,7 +206,7 @@ class PortalApi {
     await post('/api/chat/conversations/$id/messages', {'body': body});
   }
 
-  Future<void> uploadChatAttachment(String id, PlatformFile file, String caption) async {
+  Future<void> uploadChatAttachment(String id, file_picker.PlatformFile file, String caption) async {
     final bytes = file.bytes;
     if (bytes == null || bytes.isEmpty) throw const ApiException('Не може да се прочита избраната датотека.');
     if (bytes.length > 10 * 1024 * 1024) throw const ApiException('Дозволени се прилози до 10 MB.');
