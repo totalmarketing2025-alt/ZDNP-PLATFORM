@@ -1473,6 +1473,8 @@ class _VisitsCalendarState extends State<VisitsCalendar> {
     'Понеделник', 'Вторник', 'Среда', 'Четврток', 'Петок', 'Сабота', 'Недела'
   ];
   late DateTime weekStart;
+  DateTime serverToday = DateTime.now();
+  bool serverDateLoaded = false;
   List<dynamic> visits = const [];
   List<dynamic> visitBookings = const [];
   bool loadingVisits = true;
@@ -1504,7 +1506,7 @@ class _VisitsCalendarState extends State<VisitsCalendar> {
       context: context,
       initialDate: weekStart,
       firstDate: DateTime(2000),
-      lastDate: DateTime(DateTime.now().year + 5),
+      lastDate: DateTime(serverToday.year + 5),
       helpText: 'Избери датум за календарот',
     );
     if (picked == null || !mounted) return;
@@ -1521,6 +1523,19 @@ class _VisitsCalendarState extends State<VisitsCalendar> {
   Future<void> refreshVisits() async {
     if (mounted) setState(() { loadingVisits = true; visitsError = null; });
     try {
+      final serverDate = DateTime.parse(await widget.api.serverDate());
+      final oldWeekMonday = DateTime(serverToday.year, serverToday.month,
+          serverToday.day - serverToday.weekday + 1);
+      final currentWeekWasSelected = weekStart == oldWeekMonday;
+      final serverWeekMonday = DateTime(serverDate.year, serverDate.month,
+          serverDate.day - serverDate.weekday + 1);
+      if (mounted) {
+        setState(() {
+          serverToday = DateTime(serverDate.year, serverDate.month, serverDate.day);
+          serverDateLoaded = true;
+          if (!serverDateLoaded || currentWeekWasSelected) weekStart = serverWeekMonday;
+        });
+      }
       final from = dateKey(weekStart);
       final to = dateKey(weekStart.add(const Duration(days: 6)));
       final results = await Future.wait([
@@ -1665,11 +1680,8 @@ class _VisitsCalendarState extends State<VisitsCalendar> {
     if (saved == true) await refreshVisits();
   }
 
-  bool _isPastDate(DateTime date) {
-    final today = DateTime.now();
-    return DateTime(date.year, date.month, date.day)
-        .isBefore(DateTime(today.year, today.month, today.day));
-  }
+  bool _isPastDate(DateTime date) =>
+      DateTime(date.year, date.month, date.day).isBefore(serverToday);
 
   Widget bookingSection(DateTime date, int groupNumber) {
     final items = bookingsFor(date, groupNumber);
@@ -1897,7 +1909,7 @@ class _VisitsCalendarState extends State<VisitsCalendar> {
                      textAlign: TextAlign.center, style: Theme.of(context).textTheme.titleSmall),
                )),
               IconButton(onPressed: () { setState(() => weekStart = weekStart.add(const Duration(days: 7))); refreshVisits(); }, icon: const Icon(Icons.chevron_right)),
-              IconButton(tooltip: 'Оваа недела', onPressed: () { final now = DateTime.now(); setState(() => weekStart = DateTime(now.year, now.month, now.day - now.weekday + 1)); refreshVisits(); }, icon: const Icon(Icons.today_outlined)),
+              IconButton(tooltip: 'Оваа недела', onPressed: () { setState(() => weekStart = DateTime(serverToday.year, serverToday.month, serverToday.day - serverToday.weekday + 1)); refreshVisits(); }, icon: const Icon(Icons.today_outlined)),
             ]),
             const Text('Понеделник–петок: 1 група · Сабота и недела: по 3 групи. Секоја група има 12 маси; резервацијата автоматски ја зема првата слободна маса. Слободните видувања се внесуваат одделно.',
                 style: TextStyle(color: Color(0xFF637184))),
