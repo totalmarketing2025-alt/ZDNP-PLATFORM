@@ -2243,10 +2243,12 @@ class _InternalChatPageState extends State<InternalChatPage> {
   Future<void> _load() async {
     try {
       final value = await widget.api.chatConversations();
-      if (mounted) setState(() {
-        conversations = value;
-        loading = false;
-      });
+      if (mounted) {
+        setState(() {
+          conversations = value;
+          loading = false;
+        });
+      }
     } catch (_) {
       if (mounted) setState(() => loading = false);
     }
@@ -2292,9 +2294,11 @@ class _InternalChatPageState extends State<InternalChatPage> {
         await widget.api.createChatGroup(controller.text.trim());
         await _load();
       } catch (e) {
-        if (mounted) ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(e is ApiException ? e.message : 'Групата не е креирана.')),
-        );
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(e is ApiException ? e.message : 'Групата не е креирана.')),
+          );
+        }
       }
     }
     controller.dispose();
@@ -2341,9 +2345,11 @@ class _InternalChatPageState extends State<InternalChatPage> {
         }
       }
     } catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(e is ApiException ? e.message : 'Разговорот не е отворен.')),
-      );
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(e is ApiException ? e.message : 'Разговорот не е отворен.')),
+        );
+      }
     }
   }
 
@@ -2416,7 +2422,7 @@ class _InternalChatPageState extends State<InternalChatPage> {
         leading: CircleAvatar(child: Icon(group ? Icons.groups_outlined : Icons.person_outline)),
         title: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
         subtitle: Text(group
-            ? (joined ? 'Група · ' : 'Отворена група · ') + (item['memberCount']?.toString() ?? '0') + ' членови'
+            ? '${joined ? 'Група' : 'Отворена група'} · ${item['memberCount']?.toString() ?? '0'} членови'
             : item['lastMessage']?.toString().isNotEmpty == true ? item['lastMessage'].toString() : 'Директен разговор'),
         trailing: group && !joined
             ? TextButton(
@@ -2432,9 +2438,11 @@ class _InternalChatPageState extends State<InternalChatPage> {
                       }
                     }
                   } catch (e) {
-                    if (mounted) ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(content: Text(e is ApiException ? e.message : 'Не успеа приклучувањето.')),
-                    );
+                    if (mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(content: Text(e is ApiException ? e.message : 'Не успеа приклучувањето.')),
+                      );
+                    }
                   }
                 },
                 child: const Text('Приклучи се'),
@@ -2486,10 +2494,12 @@ class _ChatThreadPageState extends State<ChatThreadPage> {
   Future<void> _load() async {
     try {
       final value = await widget.api.chatMessages(id);
-      if (mounted) setState(() {
-        messages = value;
-        loading = false;
-      });
+      if (mounted) {
+        setState(() {
+          messages = value;
+          loading = false;
+        });
+      }
     } catch (e) {
       if (mounted) {
         setState(() => loading = false);
@@ -2531,9 +2541,11 @@ class _ChatThreadPageState extends State<ChatThreadPage> {
       composer.clear();
       await _load();
     } catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(e is ApiException ? e.message : 'Пораката не е испратена.')),
-      );
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(e is ApiException ? e.message : 'Пораката не е испратена.')),
+        );
+      }
     } finally {
       if (mounted) setState(() => sending = false);
     }
@@ -2562,9 +2574,11 @@ class _ChatThreadPageState extends State<ChatThreadPage> {
       }
       if (mounted) Navigator.pop(context);
     } catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(e is ApiException ? e.message : 'Дејството не успеа.')),
-      );
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(e is ApiException ? e.message : 'Дејството не успеа.')),
+        );
+      }
     }
   }
 
