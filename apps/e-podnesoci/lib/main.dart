@@ -1436,6 +1436,7 @@ class _VisitsCalendarState extends State<VisitsCalendar> {
   ];
   late DateTime weekStart;
   List<dynamic> visits = const [];
+  List<dynamic> visitBookings = const [];
   bool loadingVisits = true;
   bool live = false;
   String? visitsError;
@@ -1468,11 +1469,16 @@ class _VisitsCalendarState extends State<VisitsCalendar> {
   Future<void> refreshVisits() async {
     if (mounted) setState(() { loadingVisits = true; visitsError = null; });
     try {
-      final result = await widget.api.visits(
-        from: dateKey(weekStart),
-        to: dateKey(weekStart.add(const Duration(days: 6))),
-      );
-      if (mounted) setState(() => visits = result);
+      final from = dateKey(weekStart);
+      final to = dateKey(weekStart.add(const Duration(days: 6)));
+      final results = await Future.wait([
+        widget.api.visits(from: from, to: to),
+        widget.api.visitBookings(from: from, to: to),
+      ]);
+      if (mounted) setState(() {
+        visits = results[0];
+        visitBookings = results[1];
+      });
     } on ApiException catch (e) {
       if (mounted) setState(() => visitsError = e.message);
     } catch (_) {
@@ -1522,6 +1528,118 @@ class _VisitsCalendarState extends State<VisitsCalendar> {
       if (item['type'] == 'group' && item['groupNumber'] == group) return item;
     }
     return null;
+  }
+
+  List<Map<String, dynamic>> bookingsFor(DateTime date, int groupNumber) => visitBookings
+      .whereType<Map>()
+      .map((item) => Map<String, dynamic>.from(item))
+      .where((item) => item['date'] == dateKey(date) && item['groupNumber'] == groupNumber)
+      .toList();
+
+  Future<void> editBooking({
+    required DateTime date,
+    required int groupNumber,
+    Map<String, dynamic>? item,
+  }) async {
+    final bookingName = TextEditingController(text: item?['bookingName']?.toString() ?? '');
+    final bookingIdNumber = TextEditingController(text: item?['bookingIdNumber']?.toString() ?? '');
+    final visitedPersonName = TextEditingController(text: item?['visitedPersonName']?.toString() ?? '');
+    var oneTimeVisit = item?['oneTimeVisit'] == true;
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (dialogContext, setDialogState) => AlertDialog(
+          title: Text(item == null ? 'Закажи посета' : 'Уреди резервација'),
+          content: SizedBox(
+            width: 440,
+            child: SingleChildScrollView(
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+                Align(alignment: Alignment.centerLeft, child: Text('${formatDate(date)} · Група $groupNumber')),
+                const SizedBox(height: 8),
+                const Align(alignment: Alignment.centerLeft, child: Text('Системот автоматски ја резервира првата слободна од 12-те маси.')),
+                const SizedBox(height: 12),
+                TextField(controller: bookingName, textCapitalization: TextCapitalization.words,
+                  decoration: const InputDecoration(labelText: 'Име и презиме на лицето што закажува', border: OutlineInputBorder())),
+                const SizedBox(height: 10),
+                TextField(controller: bookingIdNumber, keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(labelText: 'ID број на лицето што закажува', border: OutlineInputBorder())),
+                const SizedBox(height: 10),
+                TextField(controller: visitedPersonName, textCapitalization: TextCapitalization.words,
+                  decoration: const InputDecoration(labelText: 'Име и презиме на лицето што ќе го посети', border: OutlineInputBorder())),
+                CheckboxListTile(contentPadding: EdgeInsets.zero, value: oneTimeVisit,
+                  onChanged: (value) => setDialogState(() => oneTimeVisit = value ?? false),
+                  title: const Text('Еднократна посета'), controlAffinity: ListTileControlAffinity.leading),
+              ]),
+            ),
+          ),
+          actions: [
+            if (item != null)
+              TextButton(
+                onPressed: () async {
+                  try {
+                    await widget.api.deleteVisitBooking(item['id'].toString());
+                    if (dialogContext.mounted) Navigator.pop(dialogContext, true);
+                  } on ApiException catch (e) {
+                    if (dialogContext.mounted) ScaffoldMessenger.of(dialogContext).showSnackBar(SnackBar(content: Text(e.message)));
+                  }
+                },
+                child: const Text('Ослободи маса'),
+              ),
+            TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('Откажи')),
+            FilledButton(
+              onPressed: () async {
+                try {
+                  await widget.api.saveVisitBooking(
+                    id: item?['id']?.toString(), date: dateKey(date), groupNumber: groupNumber,
+                    bookingName: bookingName.text.trim(), bookingIdNumber: bookingIdNumber.text.trim(),
+                    visitedPersonName: visitedPersonName.text.trim(), oneTimeVisit: oneTimeVisit,
+                  );
+                  if (dialogContext.mounted) Navigator.pop(dialogContext, true);
+                } on ApiException catch (e) {
+                  if (dialogContext.mounted) ScaffoldMessenger.of(dialogContext).showSnackBar(SnackBar(content: Text(e.message)));
+                }
+              },
+              child: const Text('Зачувај резервација'),
+            ),
+          ],
+        ),
+      ),
+    );
+    bookingName.dispose();
+    bookingIdNumber.dispose();
+    visitedPersonName.dispose();
+    if (saved == true) await refreshVisits();
+  }
+
+  Widget bookingSection(DateTime date, int groupNumber) {
+    final items = bookingsFor(date, groupNumber);
+    final byTable = <int, Map<String, dynamic>>{
+      for (final item in items) (item['tableNumber'] as num).toInt(): item,
+    };
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(8, 2, 8, 8),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          Expanded(child: Text('Маси · ${items.length}/12 резервирани', style: const TextStyle(fontWeight: FontWeight.w600))),
+          TextButton.icon(onPressed: () => editBooking(date: date, groupNumber: groupNumber),
+            icon: const Icon(Icons.add, size: 18), label: const Text('Закажи посета')),
+        ]),
+        Wrap(spacing: 6, runSpacing: 4, children: List.generate(12, (index) {
+          final table = index + 1;
+          final item = byTable[table];
+          final occupied = item != null;
+          final name = item?['bookingName']?.toString() ?? '';
+          final shortName = name.length > 11 ? '${name.substring(0, 10)}…' : name;
+          final oneTime = item?['oneTimeVisit'] == true;
+          return ActionChip(
+            avatar: Icon(occupied ? Icons.event_seat : Icons.event_seat_outlined, size: 16),
+            label: Text(occupied ? '$table · $shortName${oneTime ? ' · 1×' : ''}' : '$table · Слободна'),
+            tooltip: occupied ? 'Маса $table · $name · ID ${item['bookingIdNumber']} · Посета кај: ${item['visitedPersonName']}${oneTime ? ' · еднократна' : ''}' : 'Маса $table е слободна',
+            onPressed: () => editBooking(date: date, groupNumber: groupNumber, item: item),
+          );
+        })),
+      ]),
+    );
   }
 
   Future<void> editVisit({
@@ -1666,8 +1784,10 @@ class _VisitsCalendarState extends State<VisitsCalendar> {
             Expanded(child: Text('${weekdays[dayIndex]} · ${formatDate(date)}',
                 style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700))),
           ]),
-          for (var group = 1; group <= maxGroup; group++)
+          for (var group = 1; group <= maxGroup; group++) ...[
             visitRow(date, 'group', group, groupEntry(groups, group)),
+            bookingSection(date, group),
+          ],
           Padding(
             padding: const EdgeInsets.only(top: 10, left: 4),
             child: Row(children: [
@@ -1712,7 +1832,7 @@ class _VisitsCalendarState extends State<VisitsCalendar> {
               IconButton(onPressed: () { setState(() => weekStart = weekStart.add(const Duration(days: 7))); refreshVisits(); }, icon: const Icon(Icons.chevron_right)),
               IconButton(tooltip: 'Оваа недела', onPressed: () { final now = DateTime.now(); setState(() => weekStart = DateTime(now.year, now.month, now.day - now.weekday + 1)); refreshVisits(); }, icon: const Icon(Icons.today_outlined)),
             ]),
-            const Text('Понеделник–петок: 1 група · Сабота и недела: по 3 групи. Слободните видувања се внесуваат одделно.',
+            const Text('Понеделник–петок: 1 група · Сабота и недела: по 3 групи. Секоја група има 12 маси; резервацијата автоматски ја зема првата слободна маса. Слободните видувања се внесуваат одделно.',
                 style: TextStyle(color: Color(0xFF637184))),
             const SizedBox(height: 10),
             if (loadingVisits && visits.isEmpty)
