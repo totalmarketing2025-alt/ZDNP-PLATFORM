@@ -348,8 +348,9 @@ test("visit bookings reserve twelve tables per group and support shared edits", 
   const weekendGroup3 = { ...payload, date: "2026-12-06", groupNumber: 3, oneTimeVisit: false };
   for (let table = 1; table <= 12; table += 1) {
     const response = await send(store, "/api/visit-bookings", { method: "POST", cookie, body: weekendGroup3 });
-    assert.equal(response.status, 201, await response.text());
-    const { booking } = await response.json();
+    const result = await response.json();
+    assert.equal(response.status, 201, JSON.stringify(result));
+    const { booking } = result;
     assert.equal(booking.tableNumber, table);
   }
   const full = await send(store, "/api/visit-bookings", { method: "POST", cookie, body: weekendGroup3 });
