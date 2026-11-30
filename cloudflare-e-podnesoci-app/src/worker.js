@@ -184,7 +184,9 @@ export class EPodnesociStore {
       if (method !== "GET" && method !== "HEAD") {
         const origin = request.headers.get("origin");
         if (origin && origin !== url.origin) return json({ error: "invalid origin" }, 403);
-        const isChatAttachmentUpload = method === "POST" && /^\\/api\\/chat\\/conversations\\/[^/]+\\/attachments$/.test(path);
+        const pathParts = path.split("/").filter(Boolean);
+        const isChatAttachmentUpload = method === "POST" && pathParts.length === 5 &&
+          pathParts[0] === "api" && pathParts[1] === "chat" && pathParts[2] === "conversations" && pathParts[4] === "attachments";
         const contentType = (request.headers.get("content-type") || "").toLowerCase();
         if (!contentType.includes("application/json") && !(isChatAttachmentUpload && contentType.startsWith("multipart/form-data; boundary="))) {
           return json({ error: "JSON or chat attachment upload required" }, 415);
