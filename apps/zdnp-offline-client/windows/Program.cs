@@ -201,7 +201,10 @@ namespace ZdnpOfflineClient
             request.ReadWriteTimeout = 30000;
             request.KeepAlive = false;
             if (authenticated && !String.IsNullOrEmpty(SessionId))
-                request.Headers[HttpRequestHeader.Cookie] = "sid=" + SessionId;
+            {
+                request.CookieContainer = new CookieContainer();
+                request.CookieContainer.Add(new Uri(baseUrl), new Cookie("sid", SessionId));
+            }
             if (payload != null)
             {
                 byte[] bytes = Encoding.UTF8.GetBytes(Json.Serialize(payload));
