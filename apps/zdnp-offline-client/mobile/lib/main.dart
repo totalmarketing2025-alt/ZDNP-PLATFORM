@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 import 'package:crypto/crypto.dart' as crypto;
@@ -164,7 +165,7 @@ class _UploadPageState extends State<UploadPage> {
   Future<void> upload() async {
     if (busy) return;
     final selection = await FilePicker.pickFiles(type: FileType.custom, allowedExtensions: const ['zdnp']);
-    if (selection == null || selection.files.isEmpty) return;
+    if (selection.isEmpty) return;
     final auth = await uploadDialog(context);
     if (auth == null) return;
     setState(() { busy = true; status = 'Се најавувам…'; });
@@ -176,7 +177,7 @@ class _UploadPageState extends State<UploadPage> {
       final me = await api.me();
       if (!sourceRoles.contains(me['role'])) throw const ApiError('Потребна е сметка од затворено, отворено или полуотворено одделение.');
       if (me['mustChangePassword'] == true) throw const ApiError('Прво смени ја почетната лозинка во главната апликација, па обиди се повторно.');
-      for (final file in selection.files) {
+      for (final file in selection) {
         try {
           final bytes = await file.readAsBytes();
           if (bytes.length > 262144) throw const FormatException('Датотеката е преголема.');
@@ -251,7 +252,7 @@ class Envelope {
     return Uint8List.fromList(List.generate(count, (_) => r.nextInt(256)));
   }
   static List<int> makeMac(List<int> key, List<int> salt, List<int> iv, List<int> cipher) =>
-    Hmac(crypto.sha256, key).convert([...utf8.encode(format), 0, ...salt, ...iv, ...cipher]).bytes;
+    crypto.Hmac(crypto.sha256, key).convert([...utf8.encode(format), 0, ...salt, ...iv, ...cipher]).bytes;
   static bool equal(List<int> a, List<int> b) {
     if (a.length != b.length) return false;
     var x = 0; for (var i = 0; i < a.length; i++) { x |= a[i] ^ b[i]; }
