@@ -189,9 +189,10 @@ namespace ZdnpOfflineClient
                 return;
             }
 
+            string offlineId = OfflineCrypto.NewId();
             using (var dialog = new SaveFileDialog {
                 Filter = "ZDNP шифрирана датотека (*.zdnp)|*.zdnp",
-                FileName = "ZDNP-" + OfflineCrypto.NewId() + ".zdnp",
+                FileName = "ZDNP-" + offlineId + ".zdnp",
                 Title = "Избери папка или USB за датотеката",
                 AddExtension = true,
                 DefaultExt = "zdnp"
@@ -204,7 +205,7 @@ namespace ZdnpOfflineClient
                 try
                 {
                     var record = new Dictionary<string, object> {
-                        { "offlineId", Path.GetFileNameWithoutExtension(dialog.FileName).Split('-').Last() },
+                        { "offlineId", offlineId },
                         { "offlineCreatedAt", DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture) },
                         { "requestType", requestType.SelectedIndex == 0 ? "molba" : "baranje" },
                         { "otherRequestType", "" },
@@ -225,6 +226,9 @@ namespace ZdnpOfflineClient
                     MessageBox.Show("Шифрираната датотека е зачувана. Лозинката е посебна од лозинката за сметката.",
                         "Зачувано", MessageBoxButtons.OK, MessageBoxIcon.Information);
                     applicantName.Clear(); applicantId.Clear(); applicantWing.Clear(); body.Clear();
+                    requestType.SelectedIndex = 0;
+                    rightToRequest.SelectedIndex = 0; reportOrSanction.SelectedIndex = 0; activeBan.SelectedIndex = 0;
+                    oneTimeVisit.Checked = false; noPreviousVisit.Checked = false; lastVisit.Value = DateTime.Today;
                 }
                 catch (Exception error)
                 {
