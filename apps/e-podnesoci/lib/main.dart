@@ -2573,6 +2573,189 @@ class _ChatThreadPageState extends State<ChatThreadPage> with WidgetsBindingObse
     }
   }
 
+  Future<void> _manageMembers() async {
+    try {
+      final initial = await widget.api.chatMembers(id);
+      final users = await widget.api.chatUsers();
+      if (!mounted) return;
+      await showDialog<void>(
+        context: context,
+        builder: (dialogContext) {
+          var members = List<dynamic>.from(initial['members'] as List? ?? const []);
+          var canManage = initial['canManage'] == true;
+          var busy = false;
+
+          Future<void> refreshMembers(StateSetter setDialogState) async {
+            final latest = await widget.api.chatMembers(id);
+            if (!dialogContext.mounted) return;
+            setDialogState(() {
+              members = List<dynamic>.from(latest['members'] as List? ?? const []);
+              canManage = latest['canManage'] == true;
+            });
+          }
+
+          Future<void> addMembers(StateSetter setDialogState) async {
+            final existing = members.map((item) => (item as Map)['id'].toString()).toSet();
+            final selected = <String>{};
+            final selectedIds = await showDialog<List<String>>(
+              context: dialogContext,
+              builder: (selectionContext) => StatefulBuilder(
+                builder: (selectionContext, setSelectionState) => AlertDialog(
+                  title: const Text('Додај членови'),
+                  content: SizedBox(
+                    width: 420,
+                    height: 420,
+                    child: ListView(
+                      children: [
+                        for (final raw in users)
+                          Builder(builder: (context) {
+                            final user = Map<String, dynamic>.from(raw as Map);
+                            final userId = user['id'].toString();
+                            if (existing.contains(userId)) return const SizedBox.shrink();
+                            final name = user['displayName']?.toString().isNotEmpty == true
+                                ? user['displayName'].toString()
+                                : user['username']?.toString() ?? 'Корисник';
+                            final role = user['role']?.toString() ?? '';
+                            return CheckboxListTile(
+                              value: selected.contains(userId),
+                              controlAffinity: ListTileControlAffinity.leading,
+                              title: Text(name),
+                              subtitle: Text(roles[role] ?? (role == 'admin' ? 'Администратор' : '')),
+                              onChanged: (checked) => setSelectionState(() {
+                                if (checked == true) {
+                                  selected.add(userId);
+                                } else {
+                                  selected.remove(userId);
+                                }
+                              }),
+                            );
+                          }),
+                      ],
+                    ),
+                  ),
+                  actions: [
+                    TextButton(onPressed: () => Navigator.pop(selectionContext), child: const Text('Откажи')),
+                    FilledButton(
+                      onPressed: selected.isEmpty ? null : () => Navigator.pop(selectionContext, selected.toList()),
+                      child: Text('Додај (' + selected.length.toString() + ')'),
+                    ),
+                  ],
+                ),
+              ),
+            );
+            if (selectedIds == null || selectedIds.isEmpty) return;
+            setDialogState(() => busy = true);
+            try {
+              await widget.api.addChatMembers(id, selectedIds);
+              await refreshMembers(setDialogState);
+              await _load();
+            } on ApiException catch (e) {
+              if (dialogContext.mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+              }
+            } finally {
+              if (dialogContext.mounted) setDialogState(() => busy = false);
+            }
+          }
+
+          return StatefulBuilder(
+            builder: (dialogContext, setDialogState) => AlertDialog(
+              title: Text('Членови · ' + members.length.toString()),
+              content: SizedBox(
+                width: 440,
+                height: 420,
+                child: Column(
+                  children: [
+                    if (canManage)
+                      Align(
+                        alignment: Alignment.centerRight,
+                        child: FilledButton.icon(
+                          onPressed: busy ? null : () => addMembers(setDialogState),
+                          icon: const Icon(Icons.person_add_alt_1),
+                          label: const Text('Додај членови'),
+                        ),
+                      ),
+                    if (!canManage)
+                      const Padding(
+                        padding: EdgeInsets.only(bottom: 8),
+                        child: Text('Само креирачот или администраторот може да отстрани членови.'),
+                      ),
+                    Expanded(
+                      child: members.isEmpty
+                          ? const Center(child: Text('Нема членови.'))
+                          : ListView(
+                              children: [
+                                for (final raw in members)
+                                  Builder(builder: (context) {
+                                    final member = Map<String, dynamic>.from(raw as Map);
+                                    final memberId = member['id'].toString();
+                                    final name = member['displayName']?.toString().isNotEmpty == true
+                                        ? member['displayName'].toString()
+                                        : member['username']?.toString() ?? 'Корисник';
+                                    final role = member['role']?.toString() ?? '';
+                                    final removable = canManage && memberId != widget.userId;
+                                    final creatorId = widget.conversation['createdBy']?.toString() ?? '';
+                                    final details = roles[role] ?? (role == 'admin' ? 'Администратор' : 'Корисник');
+                                    return ListTile(
+                                      leading: const CircleAvatar(child: Icon(Icons.person_outline)),
+                                      title: Text(name),
+                                      subtitle: Text(details + (memberId == creatorId ? ' · Креирач' : '')),
+                                      trailing: removable
+                                          ? IconButton(
+                                              tooltip: 'Отстрани член',
+                                              icon: const Icon(Icons.person_remove_outlined),
+                                              onPressed: busy
+                                                  ? null
+                                                  : () async {
+                                                      final confirm = await showDialog<bool>(
+                                                        context: dialogContext,
+                                                        builder: (confirmContext) => AlertDialog(
+                                                          title: const Text('Отстрани член?'),
+                                                          content: Text('Корисникот „' + name + '“ ќе биде отстранет од групата и ќе го изгуби пристапот до неа.'),
+                                                          actions: [
+                                                            TextButton(onPressed: () => Navigator.pop(confirmContext, false), child: const Text('Откажи')),
+                                                            FilledButton(onPressed: () => Navigator.pop(confirmContext, true), child: const Text('Отстрани')),
+                                                          ],
+                                                        ),
+                                                      );
+                                                      if (confirm != true) return;
+                                                      setDialogState(() => busy = true);
+                                                      try {
+                                                        await widget.api.removeChatMember(id, memberId);
+                                                        await refreshMembers(setDialogState);
+                                                        await _load();
+                                                      } on ApiException catch (e) {
+                                                        if (dialogContext.mounted) {
+                                                          ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+                                                        }
+                                                      } finally {
+                                                        if (dialogContext.mounted) setDialogState(() => busy = false);
+                                                      }
+                                                    },
+                                            )
+                                          : null,
+                                    );
+                                  }),
+                              ],
+                            ),
+                    ),
+                  ],
+                ),
+              ),
+              actions: [
+                TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Затвори')),
+              ],
+            ),
+          );
+        },
+      );
+    } on ApiException catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+    } catch (_) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Членовите не се достапни.')));
+    }
+  }
+
   Future<void> _groupAction(String action) async {
     final ok = await showDialog<bool>(
       context: context,
@@ -2612,6 +2795,12 @@ class _ChatThreadPageState extends State<ChatThreadPage> with WidgetsBindingObse
         if (group) const Text('Пораките се чуваат 7 дена.', style: TextStyle(fontSize: 11, fontWeight: FontWeight.normal)),
       ]),
       actions: [
+        if (group)
+          IconButton(
+            tooltip: 'Членови на групата',
+            onPressed: _manageMembers,
+            icon: const Icon(Icons.groups_outlined),
+          ),
         if (group)
           PopupMenuButton<String>(
             onSelected: _groupAction,
