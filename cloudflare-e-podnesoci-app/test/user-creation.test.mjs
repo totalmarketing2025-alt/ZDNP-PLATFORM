@@ -422,6 +422,26 @@ test("all signed-in users can create direct chats and join, leave, and delete gr
   });
   assert.equal(joined.status, 200);
 
+  const membersBefore = await send(store, "/api/chat/conversations/" + group.id + "/members", { cookie: bob.cookie });
+  assert.equal(membersBefore.status, 200);
+  const memberListBefore = await membersBefore.json();
+  assert.equal(memberListBefore.canManage, true);
+  assert.equal(memberListBefore.members.length, 2);
+  assert.ok(memberListBefore.members.some((member) => member.id === alice.id));
+
+  const added = await send(store, "/api/chat/conversations/" + group.id + "/members", {
+    method: "POST", cookie: bob.cookie, body: { userIds: [carol.id] },
+  });
+  assert.equal(added.status, 200, await added.text());
+  assert.equal((await added.json()).addedCount, 1);
+  const membersAfter = await send(store, "/api/chat/conversations/" + group.id + "/members", { cookie: bob.cookie });
+  assert.equal((await membersAfter.json()).members.length, 3);
+
+  const forbiddenRemoval = await send(store, "/api/chat/conversations/" + group.id + "/members/" + carol.id, {
+    method: "DELETE", cookie: alice.cookie, body: {},
+  });
+  assert.equal(forbiddenRemoval.status, 403, "a regular member cannot remove someone else");
+
   const posted = await send(store, "/api/chat/conversations/" + group.id + "/messages", {
     method: "POST", cookie: alice.cookie, body: { body: "Пробна порака во група" },
   });
@@ -436,6 +456,13 @@ test("all signed-in users can create direct chats and join, leave, and delete gr
     cookie: bob.cookie,
   });
   assert.equal((await bobMessages.json()).messages[0].body, "Пробна порака во група");
+
+  const removed = await send(store, "/api/chat/conversations/" + group.id + "/members/" + carol.id, {
+    method: "DELETE", cookie: bob.cookie, body: {},
+  });
+  assert.equal(removed.status, 200, "the group creator can remove a member");
+  const carolBlocked = await send(store, "/api/chat/conversations/" + group.id + "/messages", { cookie: carol.cookie });
+  assert.equal(carolBlocked.status, 403, "a removed member loses access immediately");
 
   const directA = await send(store, "/api/chat/conversations", {
     method: "POST", cookie: alice.cookie,
