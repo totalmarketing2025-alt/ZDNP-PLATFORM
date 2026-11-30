@@ -405,6 +405,7 @@ test("all signed-in users can create direct chats and join, leave, and delete gr
   const alice = await createLogin("chat.alice", "Alice Test");
   const bob = await createLogin("chat.bob", "Bob Test");
   const carol = await createLogin("chat.carol", "Carol Test");
+  const dave = await createLogin("chat.dave", "Dave Test");
 
   const createdGroup = await send(store, "/api/chat/conversations", {
     method: "POST", cookie: bob.cookie, body: { type: "group", title: "Смена" },
@@ -449,7 +450,7 @@ test("all signed-in users can create direct chats and join, leave, and delete gr
   assert.equal(posted.status, 201, await posted.text());
 
   const forbidden = await send(store, "/api/chat/conversations/" + group.id + "/messages", {
-    cookie: carol.cookie,
+    cookie: dave.cookie,
   });
   assert.equal(forbidden.status, 403, "non-members must not read group messages");
 
