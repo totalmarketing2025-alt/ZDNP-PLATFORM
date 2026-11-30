@@ -2587,7 +2587,7 @@ class _ChatThreadPageState extends State<ChatThreadPage> with WidgetsBindingObse
     if (attachmentId.isEmpty) return;
     try {
       final bytes = await widget.api.chatAttachment(id, attachmentId);
-      await FilePicker.saveFile(fileName: fileName, bytes: bytes);
+      await file_picker.FilePicker.platform.saveFile(fileName: fileName, bytes: bytes);
     } catch (e) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(e is ApiException ? e.message : 'Преземањето на прилогот не успеа.')),
@@ -2654,7 +2654,16 @@ class _ChatThreadPageState extends State<ChatThreadPage> with WidgetsBindingObse
     setState(() => sending = true);
     try {
       if (attachment != null) {
-        await widget.api.uploadChatAttachment(id, attachment, value);
+        final extension = (attachment.extension ?? '').toLowerCase();
+        final mimeType = switch (extension) {
+          'jpg' || 'jpeg' => 'image/jpeg',
+          'png' => 'image/png',
+          'gif' => 'image/gif',
+          'webp' => 'image/webp',
+          'heic' => 'image/heic',
+          _ => 'application/octet-stream',
+        };
+        await widget.api.uploadChatAttachment(id, attachment.bytes!, attachment.name, mimeType, value);
         composer.clear();
         setState(() => pendingAttachment = null);
       } else {
