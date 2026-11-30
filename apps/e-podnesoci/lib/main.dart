@@ -2490,6 +2490,7 @@ class _ChatThreadPageState extends State<ChatThreadPage> with WidgetsBindingObse
   bool loading = true;
   bool sending = false;
   file_picker.PlatformFile? pendingAttachment;
+  Uint8List? pendingAttachmentBytes;
   final Map<String, Future<Uint8List>> attachmentCache = {};
   WebSocket? socket;
   StreamSubscription<dynamic>? subscription;
@@ -2558,22 +2559,28 @@ class _ChatThreadPageState extends State<ChatThreadPage> with WidgetsBindingObse
 
   Future<void> _pickAttachment() async {
     try {
-      final result = await file_picker.FilePicker.platform.pickFiles(type: file_picker.FileType.any, withData: true);
-      if (result == null || result.files.isEmpty) return;
-      final file = result.files.single;
-      if (file.size > 10 * 1024 * 1024) {
+      final files = await file_picker.FilePicker.pickFiles(type: file_picker.FileType.any);
+      if (files.isEmpty) return;
+      final file = files.single;
+      final bytes = await file.readAsBytes();
+      if (bytes.length > 10 * 1024 * 1024) {
         if (mounted) ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('Дозволени се прилози до 10 MB.')),
         );
         return;
       }
-      if (file.bytes == null || file.bytes!.isEmpty) {
+      if (bytes.isEmpty) {
         if (mounted) ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('Не може да се прочита избраната датотека.')),
         );
         return;
       }
-      if (mounted) setState(() => pendingAttachment = file);
+      if (mounted) {
+        setState(() {
+          pendingAttachment = file;
+          pendingAttachmentBytes = bytes;
+        });
+      }
     } catch (_) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Избирањето на прилогот не успеа.')),
@@ -2587,7 +2594,7 @@ class _ChatThreadPageState extends State<ChatThreadPage> with WidgetsBindingObse
     if (attachmentId.isEmpty) return;
     try {
       final bytes = await widget.api.chatAttachment(id, attachmentId);
-      await file_picker.FilePicker.platform.saveFile(fileName: fileName, bytes: bytes);
+      await file_picker.FilePicker.saveFile(fileName: fileName, bytes: bytes);
     } catch (e) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(e is ApiException ? e.message : 'Преземањето на прилогот не успеа.')),
@@ -2663,9 +2670,12 @@ class _ChatThreadPageState extends State<ChatThreadPage> with WidgetsBindingObse
           'heic' => 'image/heic',
           _ => 'application/octet-stream',
         };
-        await widget.api.uploadChatAttachment(id, attachment.bytes!, attachment.name, mimeType, value);
+        await widget.api.uploadChatAttachment(id, pendingAttachmentBytes!, attachment.name, mimeType, value);
         composer.clear();
-        setState(() => pendingAttachment = null);
+        setState(() {
+          pendingAttachment = null;
+          pendingAttachmentBytes = null;
+        });
       } else {
         await widget.api.sendChatMessage(id, value);
         composer.clear();
@@ -2973,7 +2983,10 @@ class _ChatThreadPageState extends State<ChatThreadPage> with WidgetsBindingObse
                   Expanded(child: Text(pendingAttachment!.name, maxLines: 1, overflow: TextOverflow.ellipsis)),
                   IconButton(
                     tooltip: 'Отстрани прилог',
-                    onPressed: sending ? null : () => setState(() => pendingAttachment = null),
+                    onPressed: sending ? null : () => setState(() {
+                      pendingAttachment = null;
+                      pendingAttachmentBytes = null;
+                    }),
                     icon: const Icon(Icons.close),
                   ),
                 ]),
