@@ -24,8 +24,13 @@ class SqlStorage {
 
 function makeStore() {
   const sql = new SqlStorage();
+  let alarmAt = null;
   const ctx = {
-    storage: { sql },
+    storage: {
+      sql,
+      getAlarm: async () => alarmAt,
+      setAlarm: async (value) => { alarmAt = value; },
+    },
     getWebSockets: () => [],
     acceptWebSocket: () => {},
   };
@@ -371,4 +376,151 @@ test("visit bookings reserve twelve tables per group and support shared edits", 
   assert.equal(deleted.status, 200);
   const afterDelete = await send(store, "/api/visit-bookings?from=2026-12-05&to=2026-12-05", { cookie });
   assert.equal((await afterDelete.json()).bookings.length, 0);
+});
+
+
+test("all signed-in users can create direct chats and join, leave, and delete group chats", async () => {
+  const store = makeStore();
+  const adminCookie = await loginAsNgad(store);
+
+  async function createLogin(username, displayName) {
+    const password = "simulation-chat-password-" + username;
+    const created = await send(store, "/api/users", {
+      method: "POST",
+      cookie: adminCookie,
+      body: { username, displayName, role: "closed_unit", password },
+    });
+    assert.equal(created.status, 201, await created.text());
+    const login = await send(store, "/api/login", {
+      method: "POST",
+      body: { username, password },
+    });
+    assert.equal(login.status, 200, await login.text());
+    const sid = /sid=([a-f0-9]{64})/i.exec(login.headers.get("set-cookie") || "")?.[1];
+    assert.ok(sid);
+    return { cookie: "sid=" + sid, id: (await created.json()).id };
+  }
+
+  const alice = await createLogin("chat.alice", "Alice Test");
+  const bob = await createLogin("chat.bob", "Bob Test");
+  const carol = await createLogin("chat.carol", "Carol Test");
+
+  const createdGroup = await send(store, "/api/chat/conversations", {
+    method: "POST", cookie: bob.cookie, body: { type: "group", title: "Смена" },
+  });
+  const group = await createdGroup.json();
+  assert.equal(createdGroup.status, 201, JSON.stringify(group));
+
+  const directory = await send(store, "/api/chat/conversations", { cookie: alice.cookie });
+  const publicGroup = (await directory.json()).conversations.find((item) => item.id === group.id);
+  assert.equal(publicGroup.joined, 0);
+  assert.equal(publicGroup.lastMessage, "", "non-members must not see group message previews");
+
+  const joined = await send(store, "/api/chat/conversations/" + group.id + "/join", {
+    method: "POST", cookie: alice.cookie, body: {},
+  });
+  assert.equal(joined.status, 200);
+
+  const posted = await send(store, "/api/chat/conversations/" + group.id + "/messages", {
+    method: "POST", cookie: alice.cookie, body: { body: "Пробна порака во група" },
+  });
+  assert.equal(posted.status, 201, await posted.text());
+
+  const forbidden = await send(store, "/api/chat/conversations/" + group.id + "/messages", {
+    cookie: carol.cookie,
+  });
+  assert.equal(forbidden.status, 403, "non-members must not read group messages");
+
+  const bobMessages = await send(store, "/api/chat/conversations/" + group.id + "/messages", {
+    cookie: bob.cookie,
+  });
+  assert.equal((await bobMessages.json()).messages[0].body, "Пробна порака во група");
+
+  const directA = await send(store, "/api/chat/conversations", {
+    method: "POST", cookie: alice.cookie,
+    body: { type: "direct", peerUserId: bob.id },
+  });
+  const directAResult = await directA.json();
+  assert.equal(directA.status, 201, JSON.stringify(directAResult));
+  const directB = await send(store, "/api/chat/conversations", {
+    method: "POST", cookie: bob.cookie,
+    body: { type: "direct", peerUserId: alice.id },
+  });
+  assert.equal((await directB.json()).id, directAResult.id, "one pair shares one direct conversation");
+
+  const directMessage = await send(store, "/api/chat/conversations/" + directAResult.id + "/messages", {
+    method: "POST", cookie: bob.cookie, body: { body: "Приватна директна порака" },
+  });
+  assert.equal(directMessage.status, 201);
+  const directRead = await send(store, "/api/chat/conversations/" + directAResult.id + "/messages", {
+    cookie: alice.cookie,
+  });
+  assert.equal((await directRead.json()).messages[0].body, "Приватна директна порака");
+
+  const left = await send(store, "/api/chat/conversations/" + group.id + "/leave", {
+    method: "POST", cookie: alice.cookie, body: {},
+  });
+  assert.equal(left.status, 200);
+  const blockedAfterLeave = await send(store, "/api/chat/conversations/" + group.id + "/messages", {
+    cookie: alice.cookie,
+  });
+  assert.equal(blockedAfterLeave.status, 403);
+
+  const rejoined = await send(store, "/api/chat/conversations/" + group.id + "/join", {
+    method: "POST", cookie: alice.cookie, body: {},
+  });
+  assert.equal(rejoined.status, 200);
+  const deleted = await send(store, "/api/chat/conversations/" + group.id, {
+    method: "DELETE", cookie: alice.cookie, body: {},
+  });
+  assert.equal(deleted.status, 200, "any current member can delete a group");
+  const afterDelete = await send(store, "/api/chat/conversations", { cookie: bob.cookie });
+  assert.equal((await afterDelete.json()).conversations.some((item) => item.id === group.id), false);
+});
+
+test("retention alarm deletes requests after 30 days and chat content after 7 days", async () => {
+  const store = makeStore();
+  const now = Date.now();
+  const iso = (daysAgo) => new Date(now - daysAgo * 86400000).toISOString();
+
+  store.sql.exec(
+    "INSERT INTO requests(id,request_number,created_by,title,body,status,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)",
+    "request-old", "EP-OLD", "user-a", "Old request", "Content", "approved", iso(31), iso(31),
+  );
+  store.sql.exec(
+    "INSERT INTO requests(id,request_number,created_by,title,body,status,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)",
+    "request-recent", "EP-RECENT", "user-a", "Recent request", "Content", "pending_director", iso(29), iso(29),
+  );
+
+  store.sql.exec(
+    "INSERT INTO chat_conversations(id,type,title,created_by,created_at,updated_at) VALUES(?,?,?,?,?,?)",
+    "group-retained", "group", "Retained group", "user-a", iso(20), iso(2),
+  );
+  store.sql.exec(
+    "INSERT INTO chat_conversations(id,type,title,direct_key,created_by,created_at,updated_at) VALUES(?,?,?,?,?,?,?)",
+    "direct-expired", "direct", "", "user-a:user-b", "user-a", iso(9), iso(8),
+  );
+  store.sql.exec(
+    "INSERT INTO chat_messages(id,conversation_id,sender_id,body,created_at) VALUES(?,?,?,?,?)",
+    "message-expired", "group-retained", "user-a", "Expired", iso(8),
+  );
+  store.sql.exec(
+    "INSERT INTO chat_messages(id,conversation_id,sender_id,body,created_at) VALUES(?,?,?,?,?)",
+    "message-current", "group-retained", "user-a", "Current", iso(6),
+  );
+  store.sql.exec(
+    "INSERT INTO chat_messages(id,conversation_id,sender_id,body,created_at) VALUES(?,?,?,?,?)",
+    "message-direct-expired", "direct-expired", "user-a", "Expired direct", iso(8),
+  );
+
+  await store.alarm();
+
+  const requestIds = store.sql.exec("SELECT id FROM requests").toArray().map((row) => row.id);
+  assert.deepEqual(requestIds, ["request-recent"]);
+  const groupMessages = store.sql.exec(
+    "SELECT id FROM chat_messages WHERE conversation_id='group-retained'",
+  ).toArray().map((row) => row.id);
+  assert.deepEqual(groupMessages, ["message-current"]);
+  const conversations = store.sql.exec("SELECT id FROM chat_conversations").toArray().map((row) => row.id);
+  assert.deepEqual(conversations, ["group-retained"], "stale direct conversations are removed while groups remain");
 });
