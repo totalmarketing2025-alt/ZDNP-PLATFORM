@@ -4,7 +4,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_localizations/flutter_localizations.dart' as flutter_localizations;
-import 'package:file_picker/file_picker.dart';
+import 'package:file_picker/file_picker.dart' as file_picker;
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
@@ -1584,7 +1584,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
     final bytes = await buildRequestPdf(item);
     final number = (item['requestNumber']?.toString() ?? 'epodnesok')
         .replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '_');
-    final saved = await FilePicker.saveFile(
+    final saved = await file_picker.FilePicker.saveFile(
       fileName: '$number.pdf',
       bytes: bytes,
       mimeType: 'application/pdf',
@@ -2489,7 +2489,7 @@ class _ChatThreadPageState extends State<ChatThreadPage> with WidgetsBindingObse
   List<dynamic> messages = const [];
   bool loading = true;
   bool sending = false;
-  PlatformFile? pendingAttachment;
+  file_picker.PlatformFile? pendingAttachment;
   final Map<String, Future<Uint8List>> attachmentCache = {};
   WebSocket? socket;
   StreamSubscription<dynamic>? subscription;
@@ -2558,7 +2558,7 @@ class _ChatThreadPageState extends State<ChatThreadPage> with WidgetsBindingObse
 
   Future<void> _pickAttachment() async {
     try {
-      final result = await FilePicker.platform.pickFiles(type: FileType.any, withData: true);
+      final result = await file_picker.FilePicker.platform.pickFiles(type: file_picker.FileType.any, withData: true);
       if (result == null || result.files.isEmpty) return;
       final file = result.files.single;
       if (file.size > 10 * 1024 * 1024) {
