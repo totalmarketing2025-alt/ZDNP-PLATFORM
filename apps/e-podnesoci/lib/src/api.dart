@@ -148,6 +148,59 @@ class PortalApi {
     await post('/api/requests/$id/forward', {'recipients': recipients});
   }
 
+
+  Future<List<dynamic>> chatUsers() async {
+    final result = await get('/api/chat/users');
+    return result['users'] as List<dynamic>? ?? const [];
+  }
+
+  Future<List<dynamic>> chatConversations() async {
+    final result = await get('/api/chat/conversations');
+    return result['conversations'] as List<dynamic>? ?? const [];
+  }
+
+  Future<void> createChatGroup(String title) async {
+    await post('/api/chat/conversations', {'type': 'group', 'title': title});
+  }
+
+  Future<void> startDirectChat(String peerUserId) async {
+    await post('/api/chat/conversations', {
+      'type': 'direct',
+      'peerUserId': peerUserId,
+    });
+  }
+
+  Future<void> joinChatGroup(String id) async {
+    await post('/api/chat/conversations/$id/join', const {});
+  }
+
+  Future<void> leaveChatGroup(String id) async {
+    await post('/api/chat/conversations/$id/leave', const {});
+  }
+
+  Future<void> deleteChatGroup(String id) async {
+    await _send('/api/chat/conversations/$id', method: 'DELETE', body: const {});
+  }
+
+  Future<List<dynamic>> chatMessages(String id) async {
+    final result = await get('/api/chat/conversations/$id/messages');
+    return result['messages'] as List<dynamic>? ?? const [];
+  }
+
+  Future<void> sendChatMessage(String id, String body) async {
+    await post('/api/chat/conversations/$id/messages', {'body': body});
+  }
+
+  Future<WebSocket> connectChatLive() async {
+    if (_sessionId == null) throw const ApiException('Сесијата е истечена.');
+    final uri = _baseUri.resolve('/api/chat/live').replace(
+      scheme: _baseUri.scheme == 'https' ? 'wss' : 'ws',
+    );
+    return WebSocket.connect(uri.toString(), headers: {
+      HttpHeaders.cookieHeader: 'sid=$_sessionId',
+    }).timeout(const Duration(seconds: 12));
+  }
+
   Future<String> serverDate() async {
     final result = await get('/api/health');
     final value = result['serverDate'];
