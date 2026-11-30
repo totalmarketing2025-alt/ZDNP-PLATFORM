@@ -287,7 +287,7 @@ class Envelope {
     final cipher = enc.Encrypter(enc.AES(enc.Key(Uint8List.fromList(key.sublist(0, 32))), mode: enc.AESMode.cbc, padding: 'PKCS7'));
     final record = jsonDecode(utf8.decode(cipher.decryptBytes(enc.Encrypted(encrypted), iv: enc.IV(iv))));
     if (record is! Map<String, dynamic> || !{'molba', 'baranje'}.contains(record['requestType']) ||
-        record['offlineId'] is! String || !RegExp(r'^[a-f0-9]{32}$').hasMatch(record['offlineId'] as String) ||
+        record['offlineId'] is! String || !RegExp(r'^[a-f0-9]{32}$').hasMatch(record['offlineId'].toString()) ||
         record['offlineCreatedAt'] is! String) throw const FormatException('Податоците не се валидни.');
     return record;
   }
