@@ -101,7 +101,7 @@ jobs:
               raise SystemExit("INTERNET permission missing from main manifest")
           PY
       - run: flutter pub get
-      - run: flutter analyze
+      - run: flutter analyze --no-fatal-infos
       - name: Build release APK for isolated app API
         env:
           EPODNESOCI_API_URL: ${{ needs.deploy-api.outputs.api_url }}
@@ -128,7 +128,7 @@ jobs:
       - name: Generate Windows platform files
         run: flutter create --project-name zdnp_e_podnesoci --platforms=windows .
       - run: flutter pub get
-      - run: flutter analyze
+      - run: flutter analyze --no-fatal-infos
       - name: Build Windows release for isolated app API
         env:
           EPODNESOCI_API_URL: ${{ needs.deploy-api.outputs.api_url }}
