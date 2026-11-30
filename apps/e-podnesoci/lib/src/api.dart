@@ -213,8 +213,10 @@ class PortalApi {
     if (_sessionId == null) throw const ApiException('Сесијата е истечена.');
     final boundary = 'zdnp_' + DateTime.now().microsecondsSinceEpoch.toString();
     final safeName = file.name.replaceAll(RegExp(r'[^A-Za-z0-9._ -]'), '_').replaceAll('"', '_');
-    final contentType = (file.mimeType ?? 'application/octet-stream')
-        .replaceAll(RegExp(r'[^A-Za-z0-9!#  Future<WebSocket> connectChatLive() async {^_.+-/]'), '');
+    final rawType = file.mimeType ?? 'application/octet-stream';
+    final contentType = RegExp(r'^[A-Za-z0-9.+-]+/[A-Za-z0-9.+-]+$').hasMatch(rawType)
+        ? rawType
+        : 'application/octet-stream';
     final builder = BytesBuilder(copy: false);
     void addText(String value) => builder.add(utf8.encode(value));
     addText('--$boundary\r\nContent-Disposition: form-data; name="caption"\r\n\r\n$caption\r\n');
