@@ -390,7 +390,8 @@ test("all signed-in users can create direct chats and join, leave, and delete gr
       cookie: adminCookie,
       body: { username, displayName, role: "closed_unit", password },
     });
-    assert.equal(created.status, 201, await created.text());
+    const createdBody = await created.json();
+    assert.equal(created.status, 201, JSON.stringify(createdBody));
     const login = await send(store, "/api/login", {
       method: "POST",
       body: { username, password },
@@ -398,7 +399,7 @@ test("all signed-in users can create direct chats and join, leave, and delete gr
     assert.equal(login.status, 200, await login.text());
     const sid = /sid=([a-f0-9]{64})/i.exec(login.headers.get("set-cookie") || "")?.[1];
     assert.ok(sid);
-    return { cookie: "sid=" + sid, id: (await created.json()).id };
+    return { cookie: "sid=" + sid, id: createdBody.id };
   }
 
   const alice = await createLogin("chat.alice", "Alice Test");
