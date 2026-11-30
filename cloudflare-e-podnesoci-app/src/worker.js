@@ -3,8 +3,8 @@ const SESSION_MS = 8 * 60 * 60 * 1000;
 const SESSION_COOKIE = "sid";
 export const PBKDF2_ITERATIONS = 100_000;
 const CHAT_ATTACHMENT_MAX_BYTES = 10 * 1024 * 1024;
-const ROLES = new Set(["admin", "director", "closed_unit", "open_unit", "semi_open_unit", "main_gate", "visitation"]);
-const SOURCE_ROLES = new Set(["closed_unit", "open_unit", "semi_open_unit"]);
+const ROLES = new Set(["admin", "director", "closed_unit", "open_unit", "semi_open_unit", "female_unit", "internal_clinic", "main_gate", "visitation"]);
+const SOURCE_ROLES = new Set(["closed_unit", "open_unit", "semi_open_unit", "female_unit", "internal_clinic"]);
 const TARGET_ROLES = new Set(["main_gate", "visitation"]);
 const ROLE_LABELS = {
   admin: "Централен администратор",
@@ -12,6 +12,8 @@ const ROLE_LABELS = {
   closed_unit: "Зграда (затворено)",
   open_unit: "Отворено одделение",
   semi_open_unit: "Полуотворено одделение",
+  female_unit: "Женско одделение",
+  internal_clinic: "Интерна амбуланта",
   main_gate: "Главна капија",
   visitation: "Посетувална",
 };

@@ -6,7 +6,7 @@ A separate client for preparing **Molba** and **Baranje** records without a netw
 - Windows client: .NET Framework 4.8 WinForms, so the Windows executable does not depend on Flutter's Windows engine and can run on Windows 7 SP1 with .NET Framework 4.8 installed.
 - The Windows 7 operating system itself is out of support; use this only on an isolated/trusted network and plan to move to a supported Windows release.
 - Online uploads use the separate e-PODNESOCI Worker API and its SQLite-backed Durable Object store. The public website's D1 database is not used.
-- The server accepts upload requests only from `closed_unit`, `open_unit`, and `semi_open_unit` accounts. Other roles are rejected by the API.
+- The server accepts upload requests only from `closed_unit`, `open_unit`, `semi_open_unit`, `female_unit`, and `internal_clinic` accounts. Other roles are rejected by the API.
 
 ## Offline file format
 

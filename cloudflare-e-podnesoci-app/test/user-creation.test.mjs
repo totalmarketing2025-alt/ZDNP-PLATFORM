@@ -311,6 +311,81 @@ test("source users submit structured requests and director sees every field", as
   assert.equal(invalidOther.status, 400, await invalidOther.text());
 });
 
+test("female unit and internal clinic have source-unit request permissions", async () => {
+  const store = makeStore();
+  const adminCookie = await loginAsNgad(store);
+
+  async function createLogin(username, displayName, role) {
+    const password = "simulation-role-password-" + username;
+    const created = await send(store, "/api/users", {
+      method: "POST", cookie: adminCookie,
+      body: { username, displayName, role, password },
+    });
+    const account = await created.json();
+    assert.equal(created.status, 201, `${role}: ${JSON.stringify(account)}`);
+    assert.equal(account.role, role);
+    const loggedIn = await send(store, "/api/login", {
+      method: "POST", body: { username, password },
+    });
+    assert.equal(loggedIn.status, 200, `${role} login: ${await loggedIn.text()}`);
+    const sid = /sid=([a-f0-9]{64})/i.exec(loggedIn.headers.get("set-cookie") || "")?.[1];
+    assert.ok(sid, `${role} login must return a session`);
+    return { id: account.id, cookie: "sid=" + sid };
+  }
+
+  const director = await createLogin("director.new-units", "Director", "director");
+  const gate = await createLogin("gate.new-units", "Main Gate", "main_gate");
+  const visitation = await createLogin("visit.new-units", "Visitation", "visitation");
+  const newSourceUnits = [
+    { role: "female_unit", username: "female.unit", label: "Женско одделение", recipient: "visitation" },
+    { role: "internal_clinic", username: "internal.clinic", label: "Интерна амбуланта", recipient: "main_gate" },
+  ];
+  const payload = {
+    requestType: "molba", otherRequestType: "", applicantName: "Applicant Test",
+    applicantId: "100200300", applicantWing: "Крило А", rightToRequest: "yes",
+    reportOrSanction: "no", activeBan: "no", oneTimeVisit: false,
+    noPreviousOneTimeVisit: false, lastOneTimeVisit: "",
+    body: "Симулирано барање за проверка на дозволите на новите одделенија.",
+  };
+  const approvedIds = [];
+
+  for (const [index, unit] of newSourceUnits.entries()) {
+    const source = await createLogin(unit.username, unit.label, unit.role);
+    const submitted = await send(store, "/api/requests", {
+      method: "POST", cookie: source.cookie,
+      body: { ...payload, applicantId: `10020030${index}` },
+    });
+    const createdRequest = await submitted.json();
+    assert.equal(submitted.status, 201, `${unit.role} must be able to submit: ${JSON.stringify(createdRequest)}`);
+    approvedIds.push({ ...unit, id: createdRequest.id, cookie: source.cookie });
+  }
+
+  const directorList = await send(store, "/api/requests", { cookie: director.cookie });
+  const directorRequests = (await directorList.json()).requests;
+  for (const item of approvedIds) {
+    const visible = directorRequests.find((request) => request.id === item.id);
+    assert.ok(visible, `director can review ${item.role} requests`);
+    assert.equal(visible.createdByRole, item.label);
+    const decided = await send(store, `/api/requests/${item.id}/decision`, {
+      method: "POST", cookie: director.cookie, body: { decision: "approve", note: "Одобрено" },
+    });
+    assert.equal(decided.status, 200, await decided.text());
+    const forwarded = await send(store, `/api/requests/${item.id}/forward`, {
+      method: "POST", cookie: item.cookie, body: { recipients: [item.recipient] },
+    });
+    assert.equal(forwarded.status, 200, `${item.role} can forward approved requests: ${await forwarded.text()}`);
+  }
+
+  for (const [role, cookie] of [["main_gate", gate.cookie], ["visitation", visitation.cookie]]) {
+    const response = await send(store, "/api/requests", { cookie });
+    assert.equal(response.status, 200);
+    const visible = (await response.json()).requests;
+    assert.equal(visible.length, 2, `${role} can see approved and forwarded requests from both new units`);
+    assert.deepEqual(new Set(visible.map((request) => request.createdByRole)),
+      new Set(newSourceUnits.map((unit) => unit.label)));
+  }
+});
+
 test("duplicate usernames return HTTP 409 and do not escape the Worker error handler", async () => {
   const store = makeStore();
   const cookie = await loginAsNgad(store);

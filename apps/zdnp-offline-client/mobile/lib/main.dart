@@ -10,7 +10,7 @@ import 'package:flutter/material.dart';
 
 const apiBase = String.fromEnvironment('ZDNP_API_BASE_URL',
   defaultValue: 'https://zdnp-e-podnesoci-app-api.totalmarketing2025.workers.dev');
-const sourceRoles = {'closed_unit', 'open_unit', 'semi_open_unit'};
+const sourceRoles = {'closed_unit', 'open_unit', 'semi_open_unit', 'female_unit', 'internal_clinic'};
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();

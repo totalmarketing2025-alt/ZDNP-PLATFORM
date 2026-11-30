@@ -16,10 +16,12 @@ const roles = <String, String>{
   'closed_unit': 'Зграда (затворено)',
   'open_unit': 'Отворено одделение',
   'semi_open_unit': 'Полуотворено одделение',
+  'female_unit': 'Женско одделение',
+  'internal_clinic': 'Интерна амбуланта',
   'main_gate': 'Главна капија',
   'visitation': 'Посетувална',
 };
-const sourceRoles = {'closed_unit', 'open_unit', 'semi_open_unit'};
+const sourceRoles = {'closed_unit', 'open_unit', 'semi_open_unit', 'female_unit', 'internal_clinic'};
 const receiverRoles = {'main_gate', 'visitation'};
 
 String formatLocalTimestamp(Object? value) {
@@ -1386,6 +1388,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   DropdownMenuItem(value: 'closed_unit', child: Text('Зграда (затворено)')),
                   DropdownMenuItem(value: 'open_unit', child: Text('Отворено одделение')),
                   DropdownMenuItem(value: 'semi_open_unit', child: Text('Полуотворено одделение')),
+                  DropdownMenuItem(value: 'female_unit', child: Text('Женско одделение')),
+                  DropdownMenuItem(value: 'internal_clinic', child: Text('Интерна амбуланта')),
                 ],
                 onChanged: (value) {
                   if (value == null) return;
