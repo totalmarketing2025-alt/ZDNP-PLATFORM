@@ -85,6 +85,7 @@ export class EPodnesociStore {
       );
       CREATE INDEX IF NOT EXISTS requests_created_by ON requests(created_by, created_at);
       CREATE INDEX IF NOT EXISTS requests_status ON requests(status, created_at);
+      CREATE INDEX IF NOT EXISTS requests_by_created_at ON requests(created_at);
       CREATE TABLE IF NOT EXISTS visits (
         id TEXT PRIMARY KEY, visit_date TEXT NOT NULL,
         group_number INTEGER, visit_type TEXT NOT NULL,
@@ -119,6 +120,7 @@ export class EPodnesociStore {
         body TEXT NOT NULL, created_at TEXT NOT NULL
       );
       CREATE INDEX IF NOT EXISTS chat_messages_recent ON chat_messages(conversation_id,created_at DESC);
+      CREATE INDEX IF NOT EXISTS chat_messages_by_created_at ON chat_messages(created_at);
       CREATE TABLE IF NOT EXISTS audit_events (
         id INTEGER PRIMARY KEY AUTOINCREMENT, actor_id TEXT NOT NULL,
         action TEXT NOT NULL, target_id TEXT, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
