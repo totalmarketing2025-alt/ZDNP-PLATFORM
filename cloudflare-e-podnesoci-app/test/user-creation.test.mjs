@@ -430,7 +430,7 @@ test("all signed-in users can create direct chats and join, leave, and delete gr
   assert.ok(memberListBefore.members.some((member) => member.id === alice.id));
 
   const added = await send(store, "/api/chat/conversations/" + group.id + "/members", {
-    method: "POST", cookie: bob.cookie, body: { userIds: [carol.id] },
+    method: "POST", cookie: alice.cookie, body: { userIds: [carol.id] },
   });
   assert.equal(added.status, 200, await added.text());
   assert.equal((await added.json()).addedCount, 1);
