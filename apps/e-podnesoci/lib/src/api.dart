@@ -153,6 +153,37 @@ class PortalApi {
     return result['visits'] as List<dynamic>? ?? const [];
   }
 
+  Future<List<dynamic>> visitBookings({required String from, required String to}) async {
+    final result = await get('/api/visit-bookings?from=$from&to=$to');
+    return result['bookings'] as List<dynamic>? ?? const [];
+  }
+
+  Future<Map<String, dynamic>> saveVisitBooking({
+    String? id,
+    required String date,
+    required int groupNumber,
+    required String bookingName,
+    required String bookingIdNumber,
+    required String visitedPersonName,
+    required bool oneTimeVisit,
+  }) async {
+    final body = <String, Object?>{
+      'date': date,
+      'groupNumber': groupNumber,
+      'bookingName': bookingName,
+      'bookingIdNumber': bookingIdNumber,
+      'visitedPersonName': visitedPersonName,
+      'oneTimeVisit': oneTimeVisit,
+    };
+    if (id != null) body['id'] = id;
+    final result = await post('/api/visit-bookings', body);
+    return Map<String, dynamic>.from(result['booking'] as Map);
+  }
+
+  Future<void> deleteVisitBooking(String id) async {
+    await _send('/api/visit-bookings/$id', method: 'DELETE', body: const {});
+  }
+
   Future<void> saveVisit({
     String? id,
     required String date,
