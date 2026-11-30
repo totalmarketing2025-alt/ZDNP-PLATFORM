@@ -93,6 +93,7 @@ jobs:
           $path = "pubspec.yaml"
           $text = Get-Content $path -Raw
           $text = $text.Replace('flutter_secure_storage: ^11.2.0', 'flutter_secure_storage: 9.2.2')
+          $text = $text.Replace('flutter_lints: ^6.0.0', 'flutter_lints: 3.0.1')
           Set-Content -Path $path -Value $text -NoNewline
       - name: Generate Windows platform files
         run: flutter create --project-name zdnp_e_podnesoci --platforms=windows .
