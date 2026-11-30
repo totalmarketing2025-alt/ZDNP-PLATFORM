@@ -1574,9 +1574,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
       fileName: '$number.pdf',
       bytes: bytes,
       mimeType: 'application/pdf',
-      type: FileType.custom,
       dialogTitle: 'Зачувај поднесок како PDF',
-      allowedExtensions: const ['pdf'],
     );
     if (!mounted || saved == null) return;
     ScaffoldMessenger.of(context).showSnackBar(
