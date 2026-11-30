@@ -148,6 +148,177 @@ class PortalApi {
     await post('/api/requests/$id/forward', {'recipients': recipients});
   }
 
+  Future<String> serverDate() async {
+    final result = await get('/api/health');
+    final value = result['serverDate'];
+    if (value is! String || !RegExp(r'^\\d{4}-\\d{2}-\\d{2}
+    final result = await get('/api/visits?from=$from&to=$to');
+    return result['visits'] as List<dynamic>? ?? const [];
+  }
+
+  Future<List<dynamic>> visitBookings({required String from, required String to}) async {
+    final result = await get('/api/visit-bookings?from=$from&to=$to');
+    return result['bookings'] as List<dynamic>? ?? const [];
+  }
+
+  Future<Map<String, dynamic>> saveVisitBooking({
+    String? id,
+    required String date,
+    required int groupNumber,
+    required String bookingName,
+    required String bookingIdNumber,
+    required String visitedPersonName,
+    required bool oneTimeVisit,
+  }) async {
+    final body = <String, Object?>{
+      'date': date,
+      'groupNumber': groupNumber,
+      'bookingName': bookingName,
+      'bookingIdNumber': bookingIdNumber,
+      'visitedPersonName': visitedPersonName,
+      'oneTimeVisit': oneTimeVisit,
+    };
+    if (id != null) body['id'] = id;
+    final result = await post('/api/visit-bookings', body);
+    return Map<String, dynamic>.from(result['booking'] as Map);
+  }
+
+  Future<void> deleteVisitBooking(String id) async {
+    await _send('/api/visit-bookings/$id', method: 'DELETE', body: const {});
+  }
+
+  Future<void> saveVisit({
+    String? id,
+    required String date,
+    required String type,
+    int? groupNumber,
+    required String time,
+    required String details,
+  }) async {
+    final body = <String, Object?>{
+      'date': date,
+      'type': type,
+      'time': time,
+      'details': details,
+    };
+    if (id != null) body['id'] = id;
+    if (groupNumber != null) body['groupNumber'] = groupNumber;
+    await post('/api/visits', body);
+  }
+
+  Future<void> deleteVisit(String id) async {
+    await _send('/api/visits/$id', method: 'DELETE', body: const {});
+  }
+
+  Future<WebSocket> connectVisitsLive() async {
+    if (_sessionId == null) throw const ApiException('Сесијата е истечена.');
+    final uri = _baseUri.resolve('/api/visits/live').replace(
+      scheme: _baseUri.scheme == 'https' ? 'wss' : 'ws',
+    );
+    return WebSocket.connect(uri.toString(), headers: {
+      HttpHeaders.cookieHeader: 'sid=$_sessionId',
+    }).timeout(const Duration(seconds: 12));
+  }
+
+  Future<Map<String, dynamic>> get(String path) async =>
+      (await _send(path)).body;
+
+  Future<Map<String, dynamic>> post(
+    String path,
+    Map<String, Object?> body,
+  ) async =>
+      (await _send(path, method: 'POST', body: body)).body;
+
+  Future<void> changePassword({
+    required String oldPassword,
+    required String newPassword,
+  }) async {
+    await post('/api/change-password', {
+      'oldPassword': oldPassword,
+      'newPassword': newPassword,
+    });
+    _sessionId = null;
+    await _secureStorage.delete(key: _sessionKey);
+  }
+
+  Future<void> logout() async {
+    try {
+      await _send('/api/logout', method: 'POST');
+    } on ApiException {
+      // The server may already have revoked this session.
+    } finally {
+      _sessionId = null;
+      await _secureStorage.delete(key: _sessionKey);
+    }
+  }
+
+  Future<_ApiResponse> _send(
+    String path, {
+    String method = 'GET',
+    Map<String, Object?>? body,
+    bool useSession = true,
+  }) async {
+    final uri = _baseUri.resolve(path);
+    if (uri.scheme != 'https' && uri.host != 'localhost') {
+      throw const ApiException('API адресата мора да користи HTTPS.');
+    }
+    final request = await _client.openUrl(method, uri);
+    // Cloudflare may close idle keep-alive connections while the user fills a form.
+    // Avoid reusing a stale socket for the next API operation.
+    request.persistentConnection = false;
+    request.headers.set(HttpHeaders.acceptHeader, 'application/json');
+    // Set every header before writing the request body: Dart freezes headers once
+    // the body is written, so authenticated POST requests must add the session first.
+    if (useSession && _sessionId != null) {
+      request.headers.set(HttpHeaders.cookieHeader, 'sid=$_sessionId');
+    }
+    if (body != null) {
+      request.headers.contentType = ContentType.json;
+      request.write(jsonEncode(body));
+    }
+
+    final response = await request.close().timeout(const Duration(seconds: 25));
+    final responseText = await utf8.decoder.bind(response).join();
+    Map<String, dynamic> decoded = const {};
+    if (responseText.isNotEmpty) {
+      try {
+        final value = jsonDecode(responseText);
+        if (value is Map<String, dynamic>) decoded = value;
+      } on FormatException {
+        throw ApiException(
+          'Серверот врати невалиден одговор.',
+          statusCode: response.statusCode,
+        );
+      }
+    }
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      if (response.statusCode == 401 && path != '/api/login') {
+        _sessionId = null;
+        await _secureStorage.delete(key: _sessionKey);
+      }
+      final message = response.statusCode == 429
+          ? 'Премногу обиди. Почекај неколку минути и обиди се повторно.'
+          : decoded['error']?.toString() ?? 'Барањето не успеа.';
+      throw ApiException(message, statusCode: response.statusCode);
+    }
+    return _ApiResponse(response, decoded);
+  }
+
+  void dispose() => _client.close(force: true);
+}
+
+class _ApiResponse {
+  const _ApiResponse(this.response, this.body);
+
+  final HttpClientResponse response;
+  final Map<String, dynamic> body;
+}
+).hasMatch(value)) {
+      throw const ApiException('Серверот не врати валиден датум.');
+    }
+    return value;
+  }
+
   Future<List<dynamic>> visits({required String from, required String to}) async {
     final result = await get('/api/visits?from=$from&to=$to');
     return result['visits'] as List<dynamic>? ?? const [];
