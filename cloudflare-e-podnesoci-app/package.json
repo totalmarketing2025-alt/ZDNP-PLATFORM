@@ -3,9 +3,11 @@
   "private": true,
   "version": "0.1.0",
   "scripts": {
-    "check": "node --check src/worker.js"
+    "check": "node --check src/worker.js",
+    "test": "node --experimental-sqlite --test test/*.test.mjs"
   },
   "devDependencies": {
     "wrangler": "^4.0.0"
-  }
+  },
+  "type": "module"
 }

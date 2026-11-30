@@ -1,0 +1,71 @@
+name: ZDNP offline e-PODNESOCI clients
+
+on:
+  push:
+    paths:
+      - "apps/zdnp-offline-client/**"
+      - "cloudflare-e-podnesoci-app/src/worker.js"
+      - ".github/workflows/zdnp-offline-client.yml"
+  pull_request:
+    paths:
+      - "apps/zdnp-offline-client/**"
+      - "cloudflare-e-podnesoci-app/src/worker.js"
+      - ".github/workflows/zdnp-offline-client.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/zdnp-offline-client/mobile
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: "3.50.1"
+          cache: true
+      - name: Generate Android platform files
+        run: flutter create --project-name zdnp_offline_client --platforms=android .
+      - run: flutter pub get
+      - run: flutter analyze --no-fatal-infos lib/main.dart
+      - name: Build Android release
+        run: flutter build apk --release --dart-define=ZDNP_API_BASE_URL=https://zdnp-e-podnesoci-app-api.totalmarketing2025.workers.dev
+      - uses: actions/upload-artifact@v4
+        with:
+          name: zdnp-offline-client-android
+          path: apps/zdnp-offline-client/mobile/build/app/outputs/flutter-apk/app-release.apk
+          if-no-files-found: error
+
+  windows:
+    runs-on: windows-2022
+    defaults:
+      run:
+        working-directory: apps/zdnp-offline-client/windows
+    steps:
+      - uses: actions/checkout@v4
+      - uses: microsoft/setup-msbuild@v2
+      - name: Build Windows 7 compatible client
+        run: msbuild ZdnpOfflineClient.csproj /m /p:Configuration=Release /p:Platform=AnyCPU /p:TargetFrameworkVersion=v4.8
+      - uses: actions/upload-artifact@v4
+        with:
+          name: zdnp-offline-client-windows
+          path: apps/zdnp-offline-client/windows/bin/Release/**
+          if-no-files-found: error
+
+  worker_syntax:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: cloudflare-e-podnesoci-app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Check standalone Worker syntax
+        run: node --check src/worker.js

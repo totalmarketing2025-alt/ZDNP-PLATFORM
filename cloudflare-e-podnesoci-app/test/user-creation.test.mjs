@@ -1,0 +1,556 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { DatabaseSync } from "node:sqlite";
+import { EPodnesociStore, PBKDF2_ITERATIONS } from "../src/worker.js";
+
+class SqlStorage {
+  constructor() {
+    this.db = new DatabaseSync(":memory:");
+  }
+
+  exec(sql, ...params) {
+    if (params.length === 0 && /^\s*CREATE\s+/i.test(sql)) {
+      this.db.exec(sql);
+      return { toArray: () => [] };
+    }
+
+    const statement = this.db.prepare(sql);
+    const rows = statement.columns().length > 0
+      ? statement.all(...params)
+      : (statement.run(...params), []);
+    return { toArray: () => rows };
+  }
+}
+
+function makeStore() {
+  const sql = new SqlStorage();
+  let alarmAt = null;
+  const ctx = {
+    storage: {
+      sql,
+      getAlarm: async () => alarmAt,
+      setAlarm: async (value) => { alarmAt = value; },
+    },
+    getWebSockets: () => [],
+    acceptWebSocket: () => {},
+  };
+  const env = { NGAD_LOGIN_PASSWORD: "simulation-admin-password-123456" };
+  return new EPodnesociStore(ctx, env);
+}
+
+async function send(store, path, { method = "GET", body, cookie } = {}) {
+  const headers = new Headers();
+  if (body !== undefined) {
+    headers.set("content-type", "application/json");
+    headers.set("origin", "https://api.test");
+  }
+  if (cookie) headers.set("cookie", cookie);
+
+  return store.fetch(new Request("https://api.test" + path, {
+    method,
+    headers,
+    body: body === undefined ? undefined : JSON.stringify(body),
+  }));
+}
+
+async function loginAsNgad(store) {
+  const response = await send(store, "/api/login", {
+    method: "POST",
+    body: { username: "NGAD", password: "simulation-admin-password-123456" },
+  });
+  assert.equal(response.status, 200, await response.text());
+
+  const sid = /(?:^|;\s*)sid=([a-f0-9]{64})(?:;|$)/i
+    .exec(response.headers.get("set-cookie") || "")?.[1];
+  assert.ok(sid, "NGAD login must set a valid session cookie");
+  return "sid=" + sid;
+}
+
+test("Worker PBKDF2 cost remains within the Cloudflare WebCrypto ceiling", () => {
+  assert.ok(PBKDF2_ITERATIONS <= 100_000, `Expected at most 100000 iterations, got ${PBKDF2_ITERATIONS}`);
+});
+
+test("NGAD can create a closed-unit account, see it, and the new user can log in", async () => {
+  const store = makeStore();
+  const cookie = await loginAsNgad(store);
+
+  const response = await send(store, "/api/users", {
+    method: "POST",
+    cookie,
+    body: {
+      displayName: "test zatv",
+      username: "test.zatv",
+      role: "closed_unit",
+      password: "simulation-user-password-123",
+    },
+  });
+  const created = await response.json();
+
+  assert.equal(response.status, 201, JSON.stringify(created));
+  assert.equal(created.username, "test.zatv");
+  assert.equal(created.role, "closed_unit");
+  assert.equal(created.mustChangePassword, true);
+
+  const listResponse = await send(store, "/api/users", { cookie });
+  assert.equal(listResponse.status, 200);
+  const users = (await listResponse.json()).users;
+  assert.ok(users.some((user) =>
+    user.username === "test.zatv" &&
+    user.role === "closed_unit" &&
+    user.enabled === 1
+  ));
+
+  const userLogin = await send(store, "/api/login", {
+    method: "POST",
+    body: { username: "test.zatv", password: "simulation-user-password-123" },
+  });
+  assert.equal(userLogin.status, 200, await userLogin.text());
+});
+
+
+test("source users submit structured requests and director sees every field", async () => {
+  const store = makeStore();
+  const adminCookie = await loginAsNgad(store);
+  const createdUser = await send(store, "/api/users", {
+    method: "POST",
+    cookie: adminCookie,
+    body: {
+      displayName: "Caseworker",
+      username: "caseworker",
+      role: "closed_unit",
+      password: "simulation-user-password-456",
+    },
+  });
+  assert.equal(createdUser.status, 201, await createdUser.text());
+  const staffLogin = await send(store, "/api/login", {
+    method: "POST",
+    body: { username: "caseworker", password: "simulation-user-password-456" },
+  });
+  assert.equal(staffLogin.status, 200, await staffLogin.text());
+  const staffCookie =
+      "sid=" + /(?:^|;\s*)sid=([a-f0-9]{64})(?:;|$)/i.exec(staffLogin.headers.get("set-cookie") || "")?.[1];
+
+  const directorCreated = await send(store, "/api/users", {
+    method: "POST",
+    cookie: adminCookie,
+    body: {
+      displayName: "Director",
+      username: "director",
+      role: "director",
+      password: "simulation-director-password-789",
+    },
+  });
+  assert.equal(directorCreated.status, 201, await directorCreated.text());
+  const directorLogin = await send(store, "/api/login", {
+    method: "POST",
+    body: { username: "director", password: "simulation-director-password-789" },
+  });
+  assert.equal(directorLogin.status, 200, await directorLogin.text());
+  const directorCookie =
+      "sid=" + /(?:^|;\s*)sid=([a-f0-9]{64})(?:;|$)/i.exec(directorLogin.headers.get("set-cookie") || "")?.[1];
+
+  async function createAndLogin(username, displayName, role, password) {
+    const created = await send(store, "/api/users", {
+      method: "POST",
+      cookie: adminCookie,
+      body: { username, displayName, role, password },
+    });
+    assert.equal(created.status, 201, await created.text());
+    const loggedIn = await send(store, "/api/login", {
+      method: "POST",
+      body: { username, password },
+    });
+    assert.equal(loggedIn.status, 200, await loggedIn.text());
+    const sid = /(?:^|;\\s*)sid=([a-f0-9]{64})(?:;|$)/i
+      .exec(loggedIn.headers.get("set-cookie") || "")?.[1];
+    assert.ok(sid, `${role} login must set a valid session cookie`);
+    return "sid=" + sid;
+  }
+  const gateCookie = await createAndLogin(
+    "maingate", "Main Gate", "main_gate", "simulation-gate-password-123");
+  const visitationCookie = await createAndLogin(
+    "visitation", "Visitation", "visitation", "simulation-visit-password-123");
+
+  const payload = {
+    requestType: "molba",
+    otherRequestType: "",
+    applicantName: "Test Applicant",
+    applicantId: "000123456",
+    applicantWing: "Крило А",
+    rightToRequest: "yes",
+    reportOrSanction: "no",
+    activeBan: "unknown",
+    oneTimeVisit: true,
+    noPreviousOneTimeVisit: false,
+    lastOneTimeVisit: "2026-11-20",
+    body: "Ова е доволно долго образложение за симулацискиот тест.",
+  };
+  const submitted = await send(store, "/api/requests", {
+    method: "POST",
+    cookie: staffCookie,
+    body: payload,
+  });
+  const submittedBody = await submitted.json();
+  assert.equal(submitted.status, 201, JSON.stringify(submittedBody));
+
+  const rejectedSubmit = await send(store, "/api/requests", {
+    method: "POST",
+    cookie: staffCookie,
+    body: { ...payload, applicantName: "Rejected Applicant", applicantId: "009999" },
+  });
+  const rejectedBody = await rejectedSubmit.json();
+  assert.equal(rejectedSubmit.status, 201, JSON.stringify(rejectedBody));
+  for (const [role, cookie] of [["main_gate", gateCookie], ["visitation", visitationCookie]]) {
+    const pending = await send(store, "/api/requests", { cookie });
+    assert.equal(pending.status, 200);
+    assert.equal((await pending.json()).requests.length, 0,
+      `${role} must not see requests waiting for the director`);
+  }
+
+  const listed = await send(store, "/api/requests", { cookie: directorCookie });
+  const item = (await listed.json()).requests.find((request) => request.id === submittedBody.id);
+  assert.ok(item, "submitted request must appear in the staff user's list");
+  assert.equal(item.requestType, "molba");
+  assert.equal(item.applicantId, "000123456", "leading zeroes must be preserved");
+  assert.equal(item.applicantWing, "Крило А");
+  assert.equal(item.rightToRequest, "yes");
+  assert.equal(item.reportOrSanction, "no");
+  assert.equal(item.activeBan, "unknown");
+  assert.equal(item.oneTimeVisit, true);
+  assert.equal(item.lastOneTimeVisit, "2026-11-20");
+
+  const byId = await send(store,
+    "/api/requests?q=000123456&sourceRole=closed_unit",
+    { cookie: directorCookie });
+  assert.equal(byId.status, 200);
+  assert.equal((await byId.json()).requests.length, 1, "ID search should find the request");
+
+  const byName = await send(store,
+    "/api/requests?q=test%20applicant&sourceRole=closed_unit",
+    { cookie: directorCookie });
+  assert.equal((await byName.json()).requests.length, 1, "name search should be case-insensitive");
+
+  const wrongGroup = await send(store,
+    "/api/requests?q=test%20applicant&sourceRole=open_unit",
+    { cookie: directorCookie });
+  assert.equal((await wrongGroup.json()).requests.length, 0, "group filter should exclude other units");
+
+  const invalidGroup = await send(store,
+    "/api/requests?sourceRole=not-a-role",
+    { cookie: directorCookie });
+  assert.equal(invalidGroup.status, 400);
+
+  const approved = await send(store, `/api/requests/${submittedBody.id}/decision`, {
+    method: "POST",
+    cookie: directorCookie,
+    body: { decision: "approve", note: "Одобрено" },
+  });
+  assert.equal(approved.status, 200, await approved.text());
+  const rejected = await send(store, `/api/requests/${rejectedBody.id}/decision`, {
+    method: "POST",
+    cookie: directorCookie,
+    body: { decision: "reject", note: "Одбиено" },
+  });
+  assert.equal(rejected.status, 200, await rejected.text());
+
+  for (const [role, cookie] of [["main_gate", gateCookie], ["visitation", visitationCookie]]) {
+    const allApproved = await send(store, "/api/requests", { cookie });
+    assert.equal(allApproved.status, 200);
+    const visible = (await allApproved.json()).requests;
+    assert.equal(visible.length, 1, `${role} sees only director-approved requests`);
+    assert.equal(visible[0].applicantId, "000123456");
+    const byIdAndGroup = await send(store,
+      "/api/requests?q=000123456&sourceRole=closed_unit", { cookie });
+    assert.equal((await byIdAndGroup.json()).requests.length, 1,
+      `${role} can search approved requests by ID and source group`);
+    const rejectedSearch = await send(store,
+      "/api/requests?q=009999&sourceRole=closed_unit", { cookie });
+    assert.equal((await rejectedSearch.json()).requests.length, 0,
+      `${role} cannot see rejected requests`);
+  }
+
+  const forwarded = await send(store, `/api/requests/${submittedBody.id}/forward`, {
+    method: "POST",
+    cookie: staffCookie,
+    body: { recipients: ["visitation"] },
+  });
+  assert.equal(forwarded.status, 200, await forwarded.text());
+  for (const [role, cookie] of [["main_gate", gateCookie], ["visitation", visitationCookie]]) {
+    const afterForward = await send(store, "/api/requests?q=test%20applicant", { cookie });
+    assert.equal((await afterForward.json()).requests.length, 1,
+      `${role} continues to see it after forwarding`);
+  }
+
+  const invalidVisit = await send(store, "/api/requests", {
+    method: "POST",
+    cookie: staffCookie,
+    body: { ...payload, applicantId: "123", oneTimeVisit: true, noPreviousOneTimeVisit: false, lastOneTimeVisit: null },
+  });
+  assert.equal(invalidVisit.status, 400, await invalidVisit.text());
+
+  const invalidOther = await send(store, "/api/requests", {
+    method: "POST",
+    cookie: staffCookie,
+    body: { ...payload, applicantId: "123", requestType: "other", otherRequestType: "" },
+  });
+  assert.equal(invalidOther.status, 400, await invalidOther.text());
+});
+
+test("duplicate usernames return HTTP 409 and do not escape the Worker error handler", async () => {
+  const store = makeStore();
+  const cookie = await loginAsNgad(store);
+  const payload = {
+    displayName: "simulation user",
+    username: "same.user",
+    role: "closed_unit",
+    password: "simulation-user-password-123",
+  };
+
+  const first = await send(store, "/api/users", { method: "POST", cookie, body: payload });
+  assert.equal(first.status, 201, await first.text());
+
+  const duplicate = await send(store, "/api/users", { method: "POST", cookie, body: payload });
+  const result = await duplicate.json();
+  assert.equal(duplicate.status, 409, JSON.stringify(result));
+  assert.match(result.error, /веќе постои/i);
+});
+
+test("visit bookings reserve twelve tables per group and support shared edits", async () => {
+  const store = makeStore();
+  const cookie = await loginAsNgad(store);
+  const payload = {
+    date: "2026-12-05",
+    groupNumber: 2,
+    bookingName: "Test Visitor",
+    bookingIdNumber: "000123456",
+    visitedPersonName: "Person Visited",
+    oneTimeVisit: true,
+  };
+
+  const first = await send(store, "/api/visit-bookings", { method: "POST", cookie, body: payload });
+  const firstBody = await first.json();
+  assert.equal(first.status, 201, JSON.stringify(firstBody));
+  assert.equal(firstBody.booking.tableNumber, 1);
+  assert.equal(firstBody.booking.bookingIdNumber, "000123456");
+  assert.equal(firstBody.booking.oneTimeVisit, true);
+
+  const edited = await send(store, "/api/visit-bookings", {
+    method: "POST",
+    cookie,
+    body: { ...payload, id: firstBody.booking.id, bookingName: "Edited Visitor", oneTimeVisit: false },
+  });
+  const editedBody = await edited.json();
+  assert.equal(edited.status, 200, JSON.stringify(editedBody));
+  assert.equal(editedBody.booking.tableNumber, 1);
+  assert.equal(editedBody.booking.bookingName, "Edited Visitor");
+  assert.equal(editedBody.booking.oneTimeVisit, false);
+
+  const invalidWeekdayGroup = await send(store, "/api/visit-bookings", {
+    method: "POST", cookie, body: { ...payload, date: "2026-12-01", groupNumber: 2 },
+  });
+  assert.equal(invalidWeekdayGroup.status, 400);
+
+  const pastDate = new Date(Date.now() - 2 * 86400000).toISOString().slice(0, 10);
+  const pastBooking = await send(store, "/api/visit-bookings", {
+    method: "POST", cookie, body: { ...payload, date: pastDate },
+  });
+  assert.equal(pastBooking.status, 400);
+
+  const weekendGroup3 = { ...payload, date: "2026-12-06", groupNumber: 3, oneTimeVisit: false };
+  for (let table = 1; table <= 12; table += 1) {
+    const response = await send(store, "/api/visit-bookings", { method: "POST", cookie, body: weekendGroup3 });
+    const result = await response.json();
+    assert.equal(response.status, 201, JSON.stringify(result));
+    const { booking } = result;
+    assert.equal(booking.tableNumber, table);
+  }
+  const full = await send(store, "/api/visit-bookings", { method: "POST", cookie, body: weekendGroup3 });
+  assert.equal(full.status, 409);
+  assert.match((await full.json()).error, /12 маси/);
+
+  const listed = await send(store, "/api/visit-bookings?from=2026-12-05&to=2026-12-06", { cookie });
+  const bookings = (await listed.json()).bookings;
+  assert.equal(bookings.length, 13);
+
+  const deleted = await send(store, "/api/visit-bookings/" + firstBody.booking.id, { method: "DELETE", cookie, body: {} });
+  assert.equal(deleted.status, 200);
+  const afterDelete = await send(store, "/api/visit-bookings?from=2026-12-05&to=2026-12-05", { cookie });
+  assert.equal((await afterDelete.json()).bookings.length, 0);
+});
+
+
+test("all signed-in users can create direct chats and join, leave, and delete group chats", async () => {
+  const store = makeStore();
+  const adminCookie = await loginAsNgad(store);
+
+  async function createLogin(username, displayName) {
+    const password = "simulation-chat-password-" + username;
+    const created = await send(store, "/api/users", {
+      method: "POST",
+      cookie: adminCookie,
+      body: { username, displayName, role: "closed_unit", password },
+    });
+    const createdBody = await created.json();
+    assert.equal(created.status, 201, JSON.stringify(createdBody));
+    const login = await send(store, "/api/login", {
+      method: "POST",
+      body: { username, password },
+    });
+    assert.equal(login.status, 200, await login.text());
+    const sid = /sid=([a-f0-9]{64})/i.exec(login.headers.get("set-cookie") || "")?.[1];
+    assert.ok(sid);
+    return { cookie: "sid=" + sid, id: createdBody.id };
+  }
+
+  const alice = await createLogin("chat.alice", "Alice Test");
+  const bob = await createLogin("chat.bob", "Bob Test");
+  const carol = await createLogin("chat.carol", "Carol Test");
+  const dave = await createLogin("chat.dave", "Dave Test");
+
+  const createdGroup = await send(store, "/api/chat/conversations", {
+    method: "POST", cookie: bob.cookie, body: { type: "group", title: "Смена" },
+  });
+  const group = await createdGroup.json();
+  assert.equal(createdGroup.status, 201, JSON.stringify(group));
+
+  const directory = await send(store, "/api/chat/conversations", { cookie: alice.cookie });
+  const publicGroup = (await directory.json()).conversations.find((item) => item.id === group.id);
+  assert.equal(publicGroup.joined, 0);
+  assert.equal(publicGroup.lastMessage, "", "non-members must not see group message previews");
+
+  const joined = await send(store, "/api/chat/conversations/" + group.id + "/join", {
+    method: "POST", cookie: alice.cookie, body: {},
+  });
+  assert.equal(joined.status, 200);
+
+  const membersBefore = await send(store, "/api/chat/conversations/" + group.id + "/members", { cookie: bob.cookie });
+  assert.equal(membersBefore.status, 200);
+  const memberListBefore = await membersBefore.json();
+  assert.equal(memberListBefore.canManage, true);
+  assert.equal(memberListBefore.members.length, 2);
+  assert.ok(memberListBefore.members.some((member) => member.id === alice.id));
+
+  const added = await send(store, "/api/chat/conversations/" + group.id + "/members", {
+    method: "POST", cookie: alice.cookie, body: { userIds: [carol.id] },
+  });
+  const addedBody = await added.json();
+  assert.equal(added.status, 200, JSON.stringify(addedBody));
+  assert.equal(addedBody.addedCount, 1);
+  const membersAfter = await send(store, "/api/chat/conversations/" + group.id + "/members", { cookie: bob.cookie });
+  assert.equal((await membersAfter.json()).members.length, 3);
+
+  const forbiddenRemoval = await send(store, "/api/chat/conversations/" + group.id + "/members/" + carol.id, {
+    method: "DELETE", cookie: alice.cookie, body: {},
+  });
+  assert.equal(forbiddenRemoval.status, 403, "a regular member cannot remove someone else");
+
+  const posted = await send(store, "/api/chat/conversations/" + group.id + "/messages", {
+    method: "POST", cookie: alice.cookie, body: { body: "Пробна порака во група" },
+  });
+  assert.equal(posted.status, 201, await posted.text());
+
+  const forbidden = await send(store, "/api/chat/conversations/" + group.id + "/messages", {
+    cookie: dave.cookie,
+  });
+  assert.equal(forbidden.status, 403, "non-members must not read group messages");
+
+  const bobMessages = await send(store, "/api/chat/conversations/" + group.id + "/messages", {
+    cookie: bob.cookie,
+  });
+  assert.equal((await bobMessages.json()).messages[0].body, "Пробна порака во група");
+
+  const removed = await send(store, "/api/chat/conversations/" + group.id + "/members/" + carol.id, {
+    method: "DELETE", cookie: bob.cookie, body: {},
+  });
+  assert.equal(removed.status, 200, "the group creator can remove a member");
+  const carolBlocked = await send(store, "/api/chat/conversations/" + group.id + "/messages", { cookie: carol.cookie });
+  assert.equal(carolBlocked.status, 403, "a removed member loses access immediately");
+
+  const directA = await send(store, "/api/chat/conversations", {
+    method: "POST", cookie: alice.cookie,
+    body: { type: "direct", peerUserId: bob.id },
+  });
+  const directAResult = await directA.json();
+  assert.equal(directA.status, 201, JSON.stringify(directAResult));
+  const directB = await send(store, "/api/chat/conversations", {
+    method: "POST", cookie: bob.cookie,
+    body: { type: "direct", peerUserId: alice.id },
+  });
+  assert.equal((await directB.json()).id, directAResult.id, "one pair shares one direct conversation");
+
+  const directMessage = await send(store, "/api/chat/conversations/" + directAResult.id + "/messages", {
+    method: "POST", cookie: bob.cookie, body: { body: "Приватна директна порака" },
+  });
+  assert.equal(directMessage.status, 201);
+  const directRead = await send(store, "/api/chat/conversations/" + directAResult.id + "/messages", {
+    cookie: alice.cookie,
+  });
+  assert.equal((await directRead.json()).messages[0].body, "Приватна директна порака");
+
+  const left = await send(store, "/api/chat/conversations/" + group.id + "/leave", {
+    method: "POST", cookie: alice.cookie, body: {},
+  });
+  assert.equal(left.status, 200);
+  const blockedAfterLeave = await send(store, "/api/chat/conversations/" + group.id + "/messages", {
+    cookie: alice.cookie,
+  });
+  assert.equal(blockedAfterLeave.status, 403);
+
+  const rejoined = await send(store, "/api/chat/conversations/" + group.id + "/join", {
+    method: "POST", cookie: alice.cookie, body: {},
+  });
+  assert.equal(rejoined.status, 200);
+  const deleted = await send(store, "/api/chat/conversations/" + group.id, {
+    method: "DELETE", cookie: alice.cookie, body: {},
+  });
+  assert.equal(deleted.status, 200, "any current member can delete a group");
+  const afterDelete = await send(store, "/api/chat/conversations", { cookie: bob.cookie });
+  assert.equal((await afterDelete.json()).conversations.some((item) => item.id === group.id), false);
+});
+
+test("retention alarm deletes requests after 30 days and chat content after 7 days", async () => {
+  const store = makeStore();
+  const now = Date.now();
+  const iso = (daysAgo) => new Date(now - daysAgo * 86400000).toISOString();
+
+  store.sql.exec(
+    "INSERT INTO requests(id,request_number,created_by,title,body,status,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)",
+    "request-old", "EP-OLD", "user-a", "Old request", "Content", "approved", iso(31), iso(31),
+  );
+  store.sql.exec(
+    "INSERT INTO requests(id,request_number,created_by,title,body,status,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)",
+    "request-recent", "EP-RECENT", "user-a", "Recent request", "Content", "pending_director", iso(29), iso(29),
+  );
+
+  store.sql.exec(
+    "INSERT INTO chat_conversations(id,type,title,created_by,created_at,updated_at) VALUES(?,?,?,?,?,?)",
+    "group-retained", "group", "Retained group", "user-a", iso(20), iso(2),
+  );
+  store.sql.exec(
+    "INSERT INTO chat_conversations(id,type,title,direct_key,created_by,created_at,updated_at) VALUES(?,?,?,?,?,?,?)",
+    "direct-expired", "direct", "", "user-a:user-b", "user-a", iso(9), iso(8),
+  );
+  store.sql.exec(
+    "INSERT INTO chat_messages(id,conversation_id,sender_id,body,created_at) VALUES(?,?,?,?,?)",
+    "message-expired", "group-retained", "user-a", "Expired", iso(8),
+  );
+  store.sql.exec(
+    "INSERT INTO chat_messages(id,conversation_id,sender_id,body,created_at) VALUES(?,?,?,?,?)",
+    "message-current", "group-retained", "user-a", "Current", iso(6),
+  );
+  store.sql.exec(
+    "INSERT INTO chat_messages(id,conversation_id,sender_id,body,created_at) VALUES(?,?,?,?,?)",
+    "message-direct-expired", "direct-expired", "user-a", "Expired direct", iso(8),
+  );
+
+  await store.alarm();
+
+  const requestIds = store.sql.exec("SELECT id FROM requests").toArray().map((row) => row.id);
+  assert.deepEqual(requestIds, ["request-recent"]);
+  const groupMessages = store.sql.exec(
+    "SELECT id FROM chat_messages WHERE conversation_id='group-retained'",
+  ).toArray().map((row) => row.id);
+  assert.deepEqual(groupMessages, ["message-current"]);
+  const conversations = store.sql.exec("SELECT id FROM chat_conversations").toArray().map((row) => row.id);
+  assert.deepEqual(conversations, ["group-retained"], "stale direct conversations are removed while groups remain");
+});

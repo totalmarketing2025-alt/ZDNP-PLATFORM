@@ -1,150 +1,934 @@
 const encoder = new TextEncoder();
-const SESSION_SECONDS = 8 * 60 * 60;
-const DEMO_CASES = [
-  { id: "demo-0048", case_number: "ДЕМО-2026-0048", institution_id: "IDR", category: "Барање за информација", status: "Во постапка", created_at: "2026-11-28T10:30:00Z", confidential: 0 },
-  { id: "demo-0047", case_number: "ДЕМО-2026-0047", institution_id: "PRI", category: "Административно барање", status: "На разгледување", created_at: "2026-11-27T14:05:00Z", confidential: 0 },
-  { id: "demo-0046", case_number: "ДЕМО-2026-0046", institution_id: "STI", category: "Барање за уверение", status: "Одговорено", created_at: "2026-11-26T09:15:00Z", confidential: 0 },
-];
-
-const DEMO_USERS = [
-  { id: "demo-ngad", username: "NGAD", display_name: "NGAD", role: "institution_admin", enabled: 1, must_change_password: 0, institutionId: "IDR" },
-  { id: "demo-educator", username: "DEMO.EDUCATOR", display_name: "Демо воспитувач", role: "educator", enabled: 1, must_change_password: 0, institutionId: "IDR" },
-  { id: "demo-director", username: "DEMO.DIRECTOR", display_name: "Демо директор", role: "director", enabled: 1, must_change_password: 0, institutionId: "PRI" },
-];
-
-const DEMO_EVENTS = [
-  { institutionId: "IDR", actorId: "demo-ngad", action: "demo-login", at: "2026-11-29T00:00:00Z" },
-  { institutionId: "PRI", actorId: "demo-director", action: "demo-case-review", at: "2026-11-28T14:20:00Z" },
-  { institutionId: "STI", actorId: "demo-educator", action: "demo-case-update", at: "2026-11-28T11:45:00Z" },
-];
+const SESSION_MS = 8 * 60 * 60 * 1000;
+const SESSION_COOKIE = "sid";
+export const PBKDF2_ITERATIONS = 100_000;
+const ROLES = new Set(["admin", "director", "closed_unit", "open_unit", "semi_open_unit", "main_gate", "visitation"]);
+const SOURCE_ROLES = new Set(["closed_unit", "open_unit", "semi_open_unit"]);
+const TARGET_ROLES = new Set(["main_gate", "visitation"]);
+const ROLE_LABELS = {
+  admin: "Централен администратор",
+  director: "Директор",
+  closed_unit: "Зграда (затворено)",
+  open_unit: "Отворено одделение",
+  semi_open_unit: "Полуотворено одделение",
+  main_gate: "Главна капија",
+  visitation: "Посетувална",
+};
 
 function json(data, status = 200, headers = {}) {
   return new Response(JSON.stringify(data), {
     status,
-    headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", ...headers },
+    headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff", "referrer-policy": "no-referrer", ...headers },
   });
 }
-
-function hex(bytes) {
-  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+function hex(value) { return Array.from(new Uint8Array(value), (byte) => byte.toString(16).padStart(2, "0")).join(""); }
+function randomHex(size = 32) { return hex(crypto.getRandomValues(new Uint8Array(size))); }
+async function sha256(value) { return hex(await crypto.subtle.digest("SHA-256", encoder.encode(value))); }
+async function passwordHash(password, salt = randomHex()) {
+  const key = await crypto.subtle.importKey("raw", encoder.encode(password), "PBKDF2", false, ["deriveBits"]);
+  const bits = await crypto.subtle.deriveBits({ name: "PBKDF2", salt: encoder.encode(salt), iterations: PBKDF2_ITERATIONS, hash: "SHA-256" }, key, 256);
+  return { salt, hash: hex(bits) };
 }
-
-function fromHex(value) {
-  const bytes = new Uint8Array(value.length / 2);
-  for (let i = 0; i < bytes.length; i += 1) bytes[i] = Number.parseInt(value.slice(i * 2, i * 2 + 2), 16);
-  return bytes;
+function safeEqual(a, b) {
+  if (typeof a !== "string" || typeof b !== "string" || a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i += 1) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
 }
-
-function constantTimeEqual(left, right) {
-  if (typeof left !== "string" || typeof right !== "string" || left.length === 0 || right.length === 0) return false;
-  const a = encoder.encode(left);
-  const b = encoder.encode(right);
-  let difference = a.length ^ b.length;
-  const count = Math.max(a.length, b.length);
-  for (let i = 0; i < count; i += 1) difference |= (a[i] || 0) ^ (b[i] || 0);
-  return difference === 0;
+async function verifyPassword(password, user) {
+  if (!user || typeof password !== "string" || password.length > 256) return false;
+  const derived = await passwordHash(password, user.password_salt);
+  return safeEqual(derived.hash, user.password_hash);
 }
-
-async function signature(secret, message) {
-  const key = await crypto.subtle.importKey("raw", encoder.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
-  return new Uint8Array(await crypto.subtle.sign("HMAC", key, encoder.encode(message)));
-}
-
-async function createSessionId(env) {
-  const expires = Math.floor(Date.now() / 1000) + SESSION_SECONDS;
-  const expiresHex = expires.toString(16).padStart(8, "0");
-  const mac = await signature(env.SESSION_SIGNING_KEY, "zdnp-e-podnesoci-app|NGAD|" + expiresHex);
-  return expiresHex + hex(mac.slice(0, 28));
-}
-
-async function authenticated(request, env) {
-  if (!env.SESSION_SIGNING_KEY) return false;
-  const cookie = request.headers.get("cookie") || "";
-  const match = /(?:^|;\s*)sid=([a-f0-9]{64})(?:;|$)/i.exec(cookie);
-  if (!match) return false;
-  const token = match[1].toLowerCase();
-  const expiresHex = token.slice(0, 8);
-  const expires = Number.parseInt(expiresHex, 16);
-  const now = Math.floor(Date.now() / 1000);
-  if (!Number.isFinite(expires) || expires <= now || expires > now + SESSION_SECONDS + 60) return false;
-  const expected = await signature(env.SESSION_SIGNING_KEY, "zdnp-e-podnesoci-app|NGAD|" + expiresHex);
-  return constantTimeEqual(token.slice(8), hex(expected.slice(0, 28)));
-}
-
 function sessionCookie(value, maxAge) {
-  return "sid=" + value + "; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=" + maxAge;
+  return SESSION_COOKIE + "=" + value + "; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=" + maxAge;
+}
+async function readJson(request) {
+  const type = request.headers.get("content-type") || "";
+  if (!type.toLowerCase().includes("application/json")) return null;
+  const text = await request.text();
+  if (text.length > 16000) return null;
+  try { return JSON.parse(text); } catch { return null; }
+}
+function validUsername(value) { return typeof value === "string" && /^[a-zA-Z0-9_.-]{3,32}$/.test(value); }
+function cleanText(value, max) { return typeof value === "string" ? value.trim().slice(0, max) : ""; }
+function currentSkopjeDate(now = new Date()) {
+  const parts = Object.fromEntries(new Intl.DateTimeFormat("en-US", {
+    timeZone: "Europe/Skopje", year: "numeric", month: "2-digit", day: "2-digit",
+  }).formatToParts(now).filter((part) => part.type !== "literal").map((part) => [part.type, part.value]));
+  return parts.year + "-" + parts.month + "-" + parts.day;
 }
 
-async function readJson(request) {
-  if (!(request.headers.get("content-type") || "").toLowerCase().includes("application/json")) return null;
-  const text = await request.text();
-  if (text.length > 8192) return null;
-  try { return JSON.parse(text); } catch { return null; }
+export class EPodnesociStore {
+  constructor(ctx, env) {
+    this.ctx = ctx;
+    this.env = env;
+    this.sql = ctx.storage.sql;
+    this.sql.exec(`
+      CREATE TABLE IF NOT EXISTS users (
+        id TEXT PRIMARY KEY, username TEXT NOT NULL COLLATE NOCASE UNIQUE,
+        display_name TEXT NOT NULL, role TEXT NOT NULL, password_salt TEXT NOT NULL,
+        password_hash TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1,
+        must_change_password INTEGER NOT NULL DEFAULT 1,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS one_active_director ON users(role) WHERE role='director' AND enabled=1;
+      CREATE TABLE IF NOT EXISTS sessions (
+        token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL,
+        expires_at INTEGER NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+      );
+      CREATE TABLE IF NOT EXISTS requests (
+        id TEXT PRIMARY KEY, request_number TEXT NOT NULL UNIQUE, created_by TEXT NOT NULL,
+        title TEXT NOT NULL, body TEXT NOT NULL, status TEXT NOT NULL,
+        director_note TEXT NOT NULL DEFAULT '', recipient_roles TEXT NOT NULL DEFAULT '[]',
+        created_at TEXT NOT NULL, updated_at TEXT NOT NULL, decided_at TEXT, forwarded_at TEXT
+      );
+      CREATE INDEX IF NOT EXISTS requests_created_by ON requests(created_by, created_at);
+      CREATE INDEX IF NOT EXISTS requests_status ON requests(status, created_at);
+      CREATE INDEX IF NOT EXISTS requests_by_created_at ON requests(created_at);
+      CREATE TABLE IF NOT EXISTS visits (
+        id TEXT PRIMARY KEY, visit_date TEXT NOT NULL,
+        group_number INTEGER, visit_type TEXT NOT NULL,
+        time_text TEXT NOT NULL DEFAULT '', details TEXT NOT NULL DEFAULT '',
+        updated_by TEXT NOT NULL, updated_by_name TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS one_visit_group_slot
+        ON visits(visit_date, group_number) WHERE visit_type='group';
+      CREATE INDEX IF NOT EXISTS visits_by_date ON visits(visit_date, visit_type, group_number);
+      CREATE TABLE IF NOT EXISTS visit_bookings (
+        id TEXT PRIMARY KEY, visit_date TEXT NOT NULL, group_number INTEGER NOT NULL,
+        table_number INTEGER NOT NULL, booking_name TEXT NOT NULL, booking_id_number TEXT NOT NULL,
+        visited_person_name TEXT NOT NULL, one_time_visit INTEGER NOT NULL DEFAULT 0,
+        created_by TEXT NOT NULL, created_by_name TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+        UNIQUE(visit_date, group_number, table_number)
+      );
+      CREATE INDEX IF NOT EXISTS visit_bookings_by_date ON visit_bookings(visit_date, group_number, table_number);
+      CREATE TABLE IF NOT EXISTS chat_conversations (
+        id TEXT PRIMARY KEY, type TEXT NOT NULL CHECK(type IN ('direct','group')),
+        title TEXT NOT NULL DEFAULT '', direct_key TEXT UNIQUE,
+        created_by TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS chat_conversations_updated ON chat_conversations(updated_at DESC);
+      CREATE TABLE IF NOT EXISTS chat_members (
+        conversation_id TEXT NOT NULL, user_id TEXT NOT NULL,
+        joined_at TEXT NOT NULL, PRIMARY KEY(conversation_id,user_id)
+      );
+      CREATE INDEX IF NOT EXISTS chat_members_user ON chat_members(user_id,conversation_id);
+      CREATE TABLE IF NOT EXISTS chat_messages (
+        id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL, sender_id TEXT NOT NULL,
+        body TEXT NOT NULL, created_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS chat_messages_recent ON chat_messages(conversation_id,created_at DESC);
+      CREATE INDEX IF NOT EXISTS chat_messages_by_created_at ON chat_messages(created_at);
+      CREATE TABLE IF NOT EXISTS audit_events (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, actor_id TEXT NOT NULL,
+        action TEXT NOT NULL, target_id TEXT, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+      );
+      CREATE TABLE IF NOT EXISTS login_attempts (
+        fingerprint TEXT PRIMARY KEY, attempts INTEGER NOT NULL,
+        window_started INTEGER NOT NULL, locked_until INTEGER NOT NULL DEFAULT 0
+      );
+    `);
+
+    const requestColumns = new Set(this.sql.exec("PRAGMA table_info(requests)").toArray().map((column) => column.name));
+    const requestColumnMigrations = [
+      ["request_type", "TEXT NOT NULL DEFAULT 'baranje'"],
+      ["other_request_type", "TEXT NOT NULL DEFAULT ''"],
+      ["applicant_name", "TEXT NOT NULL DEFAULT ''"],
+      ["applicant_id", "TEXT NOT NULL DEFAULT ''"],
+      ["applicant_wing", "TEXT NOT NULL DEFAULT ''"],
+      ["right_to_request", "TEXT NOT NULL DEFAULT 'unknown'"],
+      ["report_or_sanction", "TEXT NOT NULL DEFAULT 'unknown'"],
+      ["active_ban", "TEXT NOT NULL DEFAULT 'unknown'"],
+      ["one_time_visit", "INTEGER NOT NULL DEFAULT 0"],
+      ["no_previous_one_time_visit", "INTEGER NOT NULL DEFAULT 0"],
+      ["last_one_time_visit", "TEXT"],
+      ["offline_id", "TEXT"],
+      ["offline_created_at", "TEXT"],
+    ];
+    for (const [column, definition] of requestColumnMigrations) {
+      if (!requestColumns.has(column)) this.sql.exec(`ALTER TABLE requests ADD COLUMN ${column} ${definition}`);
+    }
+    this.sql.exec("CREATE UNIQUE INDEX IF NOT EXISTS requests_offline_id_unique ON requests(offline_id) WHERE offline_id IS NOT NULL");
+  }
+
+  async fetch(request) {
+    const url = new URL(request.url);
+    const path = url.pathname;
+    const method = request.method.toUpperCase();
+    let actor = null;
+    try {
+      await this.ensureRetentionAlarm();
+      if (path === "/api/health" && method === "GET") return json({ ok: true, service: "zdnp-e-podnesoci-app-api", storage: "durable-object-sqlite", serverTime: new Date().toISOString(), serverDate: currentSkopjeDate() });
+
+      if (path === "/api/login" && method === "POST") return await this.login(request);
+      if (path === "/api/logout" && method === "POST") {
+        const user = await this.current(request);
+        if (user) this.sql.exec("DELETE FROM sessions WHERE user_id=?", user.id);
+        return json({ ok: true }, 200, { "set-cookie": sessionCookie("", 0) });
+      }
+
+      actor = await this.current(request);
+      if (!actor) return json({ error: "unauthorized" }, 401);
+      if (path === "/api/visits/live" && method === "GET") return this.connectVisits(request, actor);
+      if (path === "/api/chat/live" && method === "GET") return this.connectChat(request, actor);
+      if (method !== "GET" && method !== "HEAD") {
+        const origin = request.headers.get("origin");
+        if (origin && origin !== url.origin) return json({ error: "invalid origin" }, 403);
+        if (!(request.headers.get("content-type") || "").toLowerCase().includes("application/json")) return json({ error: "JSON required" }, 415);
+      }
+
+      if (path === "/api/me" && method === "GET") return json({ id: actor.id, username: actor.username, displayName: actor.display_name, role: actor.role, roleLabel: ROLE_LABELS[actor.role], mustChangePassword: !!actor.must_change_password, centralAdmin: actor.role === "admin" });
+      if (path === "/api/change-password" && method === "POST") return await this.changePassword(request, actor);
+
+      if (path === "/api/users" && method === "GET") {
+        if (actor.role !== "admin") return json({ error: "forbidden" }, 403);
+        const users = this.sql.exec("SELECT id,username,display_name,role,enabled,must_change_password,created_at FROM users ORDER BY created_at DESC").toArray();
+        users.unshift({ id: "ngad", username: "NGAD", display_name: "NGAD", role: "admin", enabled: 1, must_change_password: 0 });
+        return json({ users });
+      }
+      if (path === "/api/users" && method === "POST") return await this.createUser(request, actor);
+      const userAction = path.match(/^\/api\/users\/([a-f0-9-]{36})\/(disable|reset-password)$/i);
+      if (userAction && method === "POST") return await this.userAction(request, actor, userAction[1], userAction[2]);
+
+
+      if (path === "/api/chat/users" && method === "GET") return this.listChatUsers(actor);
+      if (path === "/api/chat/conversations" && method === "GET") return this.listChatConversations(actor);
+      if (path === "/api/chat/conversations" && method === "POST") return await this.createChatConversation(request, actor);
+      const chatParts = path.split("/").filter(Boolean);
+      if (chatParts[0] === "api" && chatParts[1] === "chat" && chatParts[2] === "conversations" && chatParts.length >= 4) {
+        const conversationId = chatParts[3];
+        const action = chatParts[4] || "";
+        if (action === "join" && method === "POST") return this.joinChatGroup(actor, conversationId);
+        if (action === "leave" && method === "POST") return this.leaveChatGroup(actor, conversationId);
+        if (action === "members" && method === "GET") return this.listChatMembers(actor, conversationId);
+        if (action === "members" && method === "POST") return await this.addChatMembers(request, actor, conversationId);
+        if (action === "members" && chatParts.length === 6 && method === "DELETE") {
+          return this.removeChatMember(actor, conversationId, chatParts[5]);
+        }
+        if (action === "messages" && method === "GET") return this.listChatMessages(actor, conversationId);
+        if (action === "messages" && method === "POST") return await this.sendChatMessage(request, actor, conversationId);
+        if (!action && method === "DELETE") return this.deleteChatGroup(actor, conversationId);
+      }
+      if (path === "/api/requests" && method === "GET") return this.listRequests(actor, url);
+      if (path === "/api/requests" && method === "POST") return await this.createRequest(request, actor);
+      const decision = path.match(/^\/api\/requests\/([a-f0-9-]{36})\/decision$/i);
+      if (decision && method === "POST") return await this.decideRequest(request, actor, decision[1]);
+      const forward = path.match(/^\/api\/requests\/([a-f0-9-]{36})\/forward$/i);
+      if (forward && method === "POST") return await this.forwardRequest(request, actor, forward[1]);
+      if (path === "/api/visit-bookings" && method === "GET") return this.listVisitBookings(url);
+      if (path === "/api/visit-bookings" && method === "POST") return await this.saveVisitBooking(request, actor);
+      const bookingAction = path.match(/^\/api\/visit-bookings\/([a-f0-9-]{36})$/i);
+      if (bookingAction && method === "DELETE") return this.deleteVisitBooking(actor, bookingAction[1]);
+      if (path === "/api/visits" && method === "GET") return this.listVisits(url);
+      if (path === "/api/visits" && method === "POST") return await this.saveVisit(request, actor);
+      const visitAction = path.match(/^\/api\/visits\/([a-f0-9-]{36})$/i);
+      if (visitAction && method === "DELETE") return this.deleteVisit(actor, visitAction[1]);
+      if (path === "/api/analytics" && method === "GET" && actor.role === "admin") {
+        const total = this.sql.exec("SELECT COUNT(*) AS total FROM audit_events").toArray()[0]?.total || 0;
+        const recent = this.sql.exec("SELECT actor_id AS actorId,action,target_id AS targetId,created_at AS at FROM audit_events ORDER BY id DESC LIMIT 30").toArray();
+        return json({ total, recent });
+      }
+      return json({ error: "not found" }, 404);
+    } catch (error) {
+      const message = String(error?.message || "");
+      if (message.includes("UNIQUE constraint failed: users.role")) return json({ error: "Директорска сметка веќе постои. Исклучи ја старата сметка за да додадеш нова." }, 409);
+      if (message.includes("UNIQUE constraint failed: users.username")) return json({ error: "Корисничкото име веќе постои." }, 409);
+      const errorName = error?.name || "Error";
+      console.error("epodnesoci.api_error", { path, errorName, error: message.slice(0, 180) });
+      // Return a short diagnostic only to the authenticated central administrator
+      // while debugging account creation. All other users get the generic response.
+      if (path === "/api/users" && actor?.role === "admin") {
+        const diagnostic = (errorName + ": " + message).replace(/[\\r\\n]+/g, " ").slice(0, 180);
+        return json({ error: "Барањето не успеа. Дијагностика: " + diagnostic }, 500);
+      }
+      return json({ error: "Барањето не успеа." }, 500);
+    }
+  }
+
+  async login(request) {
+    const body = await readJson(request);
+    if (!body || typeof body.username !== "string" || typeof body.password !== "string") return json({ error: "Погрешно корисничко име или лозинка." }, 401);
+    const username = body.username.trim();
+    const ip = request.headers.get("CF-Connecting-IP") || "unknown";
+    const fingerprint = await sha256(username.toLowerCase() + ":" + ip);
+    const now = Date.now();
+    const attempt = this.sql.exec("SELECT attempts,window_started,locked_until FROM login_attempts WHERE fingerprint=?", fingerprint).toArray()[0];
+    if (attempt && attempt.locked_until > now) return json({ error: "Најавата е привремено заклучена. Почекај 15 минути." }, 429);
+    let actor = null;
+    if (username.toUpperCase() === "NGAD") {
+      if (this.env.NGAD_LOGIN_PASSWORD && safeEqual(body.password, this.env.NGAD_LOGIN_PASSWORD)) {
+        actor = { id: "ngad", username: "NGAD", display_name: "NGAD", role: "admin", must_change_password: 0 };
+      }
+    } else {
+      const user = this.sql.exec("SELECT * FROM users WHERE username=? COLLATE NOCASE AND enabled=1", username).toArray()[0];
+      if (await verifyPassword(body.password, user)) actor = user;
+    }
+    if (!actor) {
+      const withinWindow = attempt && attempt.window_started > now - 15 * 60 * 1000;
+      const failures = withinWindow ? Number(attempt.attempts) + 1 : 1;
+      const lockUntil = failures >= 8 ? now + 15 * 60 * 1000 : 0;
+      this.sql.exec("INSERT INTO login_attempts(fingerprint,attempts,window_started,locked_until) VALUES(?,?,?,?) ON CONFLICT(fingerprint) DO UPDATE SET attempts=excluded.attempts,window_started=excluded.window_started,locked_until=excluded.locked_until", fingerprint, failures, withinWindow ? attempt.window_started : now, lockUntil);
+      return lockUntil
+        ? json({ error: "Најавата е привремено заклучена. Почекај 15 минути." }, 429)
+        : json({ error: "Погрешно корисничко име или лозинка." }, 401);
+    }
+    this.sql.exec("DELETE FROM login_attempts WHERE fingerprint=?", fingerprint);
+    const token = randomHex();
+    this.sql.exec("INSERT INTO sessions(token_hash,user_id,expires_at) VALUES(?,?,?)", await sha256(token), actor.id, now + SESSION_MS);
+    this.sql.exec("INSERT INTO audit_events(actor_id,action) VALUES(?,?)", actor.id, "login");
+    return json({ ok: true }, 200, { "set-cookie": sessionCookie(token, Math.floor(SESSION_MS / 1000)) });
+  }
+
+  async current(request) {
+    const match = /(?:^|;\s*)sid=([a-f0-9]{64})(?:;|$)/i.exec(request.headers.get("cookie") || "");
+    if (!match) return null;
+    const tokenHash = await sha256(match[1].toLowerCase());
+    const session = this.sql.exec("SELECT user_id FROM sessions WHERE token_hash=? AND expires_at>?", tokenHash, Date.now()).toArray()[0];
+    if (!session) return null;
+    if (session.user_id === "ngad") {
+      if (!this.env.NGAD_LOGIN_PASSWORD) return null;
+      return { id: "ngad", username: "NGAD", display_name: "NGAD", role: "admin", enabled: 1, must_change_password: 0 };
+    }
+    const actor = this.sql.exec("SELECT * FROM users WHERE id=? AND enabled=1", session.user_id).toArray()[0];
+    return actor || null;
+  }
+
+  async changePassword(request, actor) {
+    if (actor.id === "ngad") return json({ error: "За NGAD смени ја тајната NGAD_LOGIN_PASSWORD во GitHub и пушти deploy." }, 409);
+    const body = await readJson(request);
+    if (!body || typeof body.oldPassword !== "string" || typeof body.newPassword !== "string" || body.newPassword.length < 12 || body.newPassword.length > 256) return json({ error: "Новата лозинка мора да има најмалку 12 знаци." }, 400);
+    const currentUser = this.sql.exec("SELECT * FROM users WHERE id=?", actor.id).toArray()[0];
+    if (!(await verifyPassword(body.oldPassword, currentUser))) return json({ error: "Старата лозинка не е точна." }, 401);
+    const next = await passwordHash(body.newPassword);
+    this.sql.exec("UPDATE users SET password_salt=?,password_hash=?,must_change_password=0 WHERE id=?", next.salt, next.hash, actor.id);
+    this.sql.exec("DELETE FROM sessions WHERE user_id=?", actor.id);
+    this.sql.exec("INSERT INTO audit_events(actor_id,action) VALUES(?,?)", actor.id, "change-password");
+    return json({ ok: true, loginAgain: true }, 200, { "set-cookie": sessionCookie("", 0) });
+  }
+
+  async createUser(request, actor) {
+    if (actor.role !== "admin") return json({ error: "forbidden" }, 403);
+    const body = await readJson(request);
+    const username = cleanText(body?.username, 32);
+    const displayName = cleanText(body?.displayName, 120);
+    const role = body?.role;
+    const password = body?.password;
+    if (!validUsername(username) || username.toUpperCase() === "NGAD" || !displayName || !ROLES.has(role) || role === "admin" || typeof password !== "string" || password.length < 12 || password.length > 256) {
+      return json({ error: "Внеси валидно корисничко име, име, група и лозинка од најмалку 12 знаци." }, 400);
+    }
+    const id = crypto.randomUUID();
+    const hashed = await passwordHash(password);
+    this.sql.exec("INSERT INTO users(id,username,display_name,role,password_salt,password_hash,must_change_password) VALUES(?,?,?,?,?,?,1)", id, username, displayName, role, hashed.salt, hashed.hash);
+    this.sql.exec("INSERT INTO audit_events(actor_id,action,target_id) VALUES(?,?,?)", actor.id, "create-user", id);
+    return json({ id, username, role, mustChangePassword: true }, 201);
+  }
+
+  async userAction(request, actor, id, action) {
+    if (actor.role !== "admin" || id === actor.id || id === "ngad") return json({ error: "forbidden" }, 403);
+    const user = this.sql.exec("SELECT * FROM users WHERE id=?", id).toArray()[0];
+    if (!user) return json({ error: "Корисникот не е пронајден." }, 404);
+    if (action === "disable") {
+      this.sql.exec("UPDATE users SET enabled=0 WHERE id=?", id);
+      this.sql.exec("DELETE FROM sessions WHERE user_id=?", id);
+    } else {
+      const body = await readJson(request);
+      if (typeof body?.password !== "string" || body.password.length < 12 || body.password.length > 256) return json({ error: "Привремената лозинка мора да има најмалку 12 знаци." }, 400);
+      const hashed = await passwordHash(body.password);
+      this.sql.exec("UPDATE users SET password_salt=?,password_hash=?,must_change_password=1 WHERE id=?", hashed.salt, hashed.hash, id);
+      this.sql.exec("DELETE FROM sessions WHERE user_id=?", id);
+    }
+    this.sql.exec("INSERT INTO audit_events(actor_id,action,target_id) VALUES(?,?,?)", actor.id, action, id);
+    return json({ ok: true });
+  }
+
+  async listRequests(actor, url) {
+    this.sql.exec("DELETE FROM requests WHERE created_at < ?", new Date(Date.now() - 30 * 86400000).toISOString());
+    const search = cleanText(url.searchParams.get("q") || "", 120).toLocaleLowerCase();
+    const sourceRole = url.searchParams.get("sourceRole") || "all";
+    if (sourceRole !== "all" && !SOURCE_ROLES.has(sourceRole)) {
+      return json({ error: "Одделението за пребарување не е валидно." }, 400);
+    }
+    const searching = !!search || sourceRole !== "all";
+    const limit = searching ? "" : " LIMIT 200";
+    let rows;
+    if (actor.role === "admin") {
+      rows = this.sql.exec("SELECT * FROM requests ORDER BY created_at DESC" + limit).toArray();
+    } else if (actor.role === "director") {
+      rows = this.sql.exec("SELECT * FROM requests ORDER BY created_at DESC" + limit).toArray();
+    } else if (TARGET_ROLES.has(actor.role)) {
+      // Main gate and visitation need the full list of director-approved requests
+      // to do their work, whether or not a sender has forwarded a copy to them.
+      rows = this.sql.exec("SELECT * FROM requests WHERE status IN ('approved','forwarded') ORDER BY COALESCE(forwarded_at,decided_at,created_at) DESC" + limit).toArray();
+    } else {
+      rows = this.sql.exec("SELECT * FROM requests WHERE created_by=? ORDER BY created_at DESC" + limit, actor.id).toArray();
+    }
+    const users = this.sql.exec("SELECT id,username,display_name,role FROM users").toArray();
+    const names = new Map(users.map((user) => [user.id, user]));
+    names.set("ngad", { display_name: "NGAD", role: "admin" });
+    const visible = actor.role === "director" ? rows.filter((row) => row.status === "pending_director") : rows;
+    const mapped = visible.map((row) => ({
+      id: row.id, requestNumber: row.request_number, title: row.title, body: row.body,
+      status: row.status, directorNote: row.director_note, recipientRoles: JSON.parse(row.recipient_roles || "[]"),
+      requestType: row.request_type, otherRequestType: row.other_request_type,
+      applicantName: row.applicant_name, applicantId: row.applicant_id, applicantWing: row.applicant_wing,
+      rightToRequest: row.right_to_request, reportOrSanction: row.report_or_sanction, activeBan: row.active_ban,
+      oneTimeVisit: !!row.one_time_visit, noPreviousOneTimeVisit: !!row.no_previous_one_time_visit,
+      lastOneTimeVisit: row.last_one_time_visit,
+      offlineCreatedAt: row.offline_created_at,
+      createdAt: row.created_at, updatedAt: row.updated_at, decidedAt: row.decided_at,
+      forwardedAt: row.forwarded_at,
+      createdByName: names.get(row.created_by)?.display_name || "Корисник",
+      createdByRole: ROLE_LABELS[names.get(row.created_by)?.role] || "",
+      createdByRoleCode: names.get(row.created_by)?.role || "",
+    }));
+    const filtered = mapped.filter((item) => {
+      if (sourceRole !== "all" && item.createdByRoleCode !== sourceRole) return false;
+      if (!search) return true;
+      const searchable = [item.applicantId, item.applicantName, item.createdByName,
+        item.applicantWing, item.createdByRole, item.title].join(" ").toLocaleLowerCase();
+      return searchable.includes(search);
+    });
+    return json({ requests: filtered });
+  }
+
+
+  async ensureRetentionAlarm() {
+    if (await this.ctx.storage.getAlarm() === null) {
+      await this.ctx.storage.setAlarm(Date.now() + 60 * 60 * 1000);
+    }
+  }
+
+  async alarm() {
+    const now = Date.now();
+    this.sql.exec("DELETE FROM requests WHERE created_at < ?", new Date(now - 30 * 86400000).toISOString());
+    this.sql.exec("DELETE FROM chat_messages WHERE created_at < ?", new Date(now - 7 * 86400000).toISOString());
+    const staleDirects = this.sql.exec(
+      "SELECT id FROM chat_conversations WHERE type='direct' AND updated_at < ?",
+      new Date(now - 7 * 86400000).toISOString(),
+    ).toArray();
+    for (const item of staleDirects) {
+      this.sql.exec("DELETE FROM chat_messages WHERE conversation_id=?", item.id);
+      this.sql.exec("DELETE FROM chat_members WHERE conversation_id=?", item.id);
+      this.sql.exec("DELETE FROM chat_conversations WHERE id=?", item.id);
+    }
+    await this.ctx.storage.setAlarm(now + 60 * 60 * 1000);
+  }
+
+  listChatUsers(actor) {
+    const users = this.sql.exec(
+      "SELECT id,username,display_name AS displayName,role FROM users WHERE enabled=1 AND id<>? ORDER BY display_name COLLATE NOCASE",
+      actor.id,
+    ).toArray();
+    if (actor.id !== "ngad") users.unshift({ id: "ngad", username: "NGAD", displayName: "NGAD", role: "admin" });
+    return json({ users });
+  }
+
+  listChatConversations(actor) {
+    const cutoff = new Date(Date.now() - 7 * 86400000).toISOString();
+    const conversations = this.sql.exec(
+      "SELECT c.id,c.type," +
+      "CASE WHEN c.type='direct' THEN COALESCE((SELECT u.display_name FROM chat_members peer LEFT JOIN users u ON u.id=peer.user_id WHERE peer.conversation_id=c.id AND peer.user_id<>? LIMIT 1),'NGAD') ELSE c.title END AS title," +
+      "CASE WHEN c.type='direct' THEN COALESCE((SELECT peer.user_id FROM chat_members peer WHERE peer.conversation_id=c.id AND peer.user_id<>? LIMIT 1),'') ELSE '' END AS peerUserId," +
+      "c.created_at AS createdAt,c.updated_at AS updatedAt," +
+      "CASE WHEN m.user_id IS NULL THEN 0 ELSE 1 END AS joined," +
+      "(SELECT COUNT(*) FROM chat_members cm WHERE cm.conversation_id=c.id) AS memberCount," +
+      "CASE WHEN m.user_id IS NOT NULL THEN COALESCE((SELECT body FROM chat_messages msg WHERE msg.conversation_id=c.id AND msg.created_at>=? ORDER BY msg.created_at DESC LIMIT 1),'') ELSE '' END AS lastMessage," +
+      "CASE WHEN m.user_id IS NOT NULL THEN COALESCE((SELECT created_at FROM chat_messages msg WHERE msg.conversation_id=c.id AND msg.created_at>=? ORDER BY msg.created_at DESC LIMIT 1),'') ELSE '' END AS lastMessageAt " +
+      "FROM chat_conversations c LEFT JOIN chat_members m ON m.conversation_id=c.id AND m.user_id=? " +
+      "WHERE c.type='group' OR m.user_id IS NOT NULL ORDER BY c.updated_at DESC LIMIT 200",
+      actor.id, actor.id, cutoff, cutoff, actor.id,
+    ).toArray();
+    return json({ conversations });
+  }
+
+  async createChatConversation(request, actor) {
+    const body = await readJson(request);
+    const type = body?.type;
+    const now = new Date().toISOString();
+    if (type === "group") {
+      const title = cleanText(body?.title, 80);
+      if (title.length < 2) return json({ error: "Внеси име на групата (најмалку 2 знаци)." }, 400);
+      const id = crypto.randomUUID();
+      this.sql.exec("INSERT INTO chat_conversations(id,type,title,created_by,created_at,updated_at) VALUES(?,'group',?,?,?,?)", id, title, actor.id, now, now);
+      this.sql.exec("INSERT INTO chat_members(conversation_id,user_id,joined_at) VALUES(?,?,?)", id, actor.id, now);
+      this.sql.exec("INSERT INTO audit_events(actor_id,action,target_id) VALUES(?,?,?)", actor.id, "chat-group-create", id);
+      this.broadcastChat(id, { type: "conversation", conversationId: id, action: "created" });
+      return json({ id, type, title, joined: true }, 201);
+    }
+    if (type !== "direct") return json({ error: "Избери група или директен разговор." }, 400);
+    const peerId = cleanText(body?.peerUserId, 36);
+    if (!peerId || peerId === actor.id) return json({ error: "Избери друг корисник." }, 400);
+    const peer = peerId === "ngad" ? { id: "ngad" } :
+      this.sql.exec("SELECT id FROM users WHERE id=? AND enabled=1", peerId).toArray()[0];
+    if (!peer) return json({ error: "Корисникот не постои или е деактивиран." }, 404);
+    const directKey = [actor.id, peerId].sort().join(":");
+    let conversation = this.sql.exec("SELECT id FROM chat_conversations WHERE type='direct' AND direct_key=?", directKey).toArray()[0];
+    if (!conversation) {
+      const id = crypto.randomUUID();
+      this.sql.exec("INSERT INTO chat_conversations(id,type,title,direct_key,created_by,created_at,updated_at) VALUES(?,'direct','',?,?,?,?)", id, directKey, actor.id, now, now);
+      this.sql.exec("INSERT INTO chat_members(conversation_id,user_id,joined_at) VALUES(?,?,?)", id, actor.id, now);
+      this.sql.exec("INSERT INTO chat_members(conversation_id,user_id,joined_at) VALUES(?,?,?)", id, peerId, now);
+      conversation = { id };
+    }
+    this.broadcastChat(conversation.id, { type: "conversation", conversationId: conversation.id, action: "created" });
+    return json({ id: conversation.id, type: "direct", joined: true }, 201);
+  }
+
+  isChatMember(conversationId, userId) {
+    return !!this.sql.exec("SELECT 1 AS yes FROM chat_members WHERE conversation_id=? AND user_id=?", conversationId, userId).toArray()[0];
+  }
+
+  joinChatGroup(actor, conversationId) {
+    const conversation = this.sql.exec("SELECT id,type FROM chat_conversations WHERE id=?", conversationId).toArray()[0];
+    if (!conversation || conversation.type !== "group") return json({ error: "Групата не постои." }, 404);
+    const now = new Date().toISOString();
+    this.sql.exec("INSERT OR IGNORE INTO chat_members(conversation_id,user_id,joined_at) VALUES(?,?,?)", conversationId, actor.id, now);
+    this.broadcastChat(conversationId, { type: "members", conversationId, action: "joined" });
+    return json({ ok: true });
+  }
+
+  leaveChatGroup(actor, conversationId) {
+    const conversation = this.sql.exec("SELECT id,type FROM chat_conversations WHERE id=?", conversationId).toArray()[0];
+    if (!conversation || conversation.type !== "group") return json({ error: "Групата не постои." }, 404);
+    if (!this.isChatMember(conversationId, actor.id)) return json({ error: "Не си член на оваа група." }, 403);
+    this.sql.exec("DELETE FROM chat_members WHERE conversation_id=? AND user_id=?", conversationId, actor.id);
+    this.broadcastChat(conversationId, { type: "members", conversationId, action: "left" });
+    for (const socket of this.ctx.getWebSockets("chat")) {
+      const attachment = socket.deserializeAttachment();
+      if (attachment?.userId === actor.id) {
+        try { socket.send(JSON.stringify({ type: "members", conversationId, action: "left" })); } catch {}
+      }
+    }
+    return json({ ok: true });
+  }
+
+  listChatMembers(actor, conversationId) {
+    const conversation = this.sql.exec(
+      "SELECT id,type,created_by AS createdBy FROM chat_conversations WHERE id=?",
+      conversationId,
+    ).toArray()[0];
+    if (!conversation || conversation.type !== "group") return json({ error: "Групата не постои." }, 404);
+    if (!this.isChatMember(conversationId, actor.id)) return json({ error: "Само член може да ги види членовите на групата." }, 403);
+    const members = this.sql.exec(
+      "SELECT cm.user_id AS id,COALESCE(u.username,CASE WHEN cm.user_id='ngad' THEN 'NGAD' ELSE '' END) AS username," +
+      "COALESCE(u.display_name,CASE WHEN cm.user_id='ngad' THEN 'NGAD' ELSE 'Корисник' END) AS displayName," +
+      "COALESCE(u.role,CASE WHEN cm.user_id='ngad' THEN 'admin' ELSE '' END) AS role,cm.joined_at AS joinedAt " +
+      "FROM chat_members cm LEFT JOIN users u ON u.id=cm.user_id " +
+      "WHERE cm.conversation_id=? ORDER BY cm.joined_at ASC",
+      conversationId,
+    ).toArray();
+    return json({
+      members,
+      canManage: actor.role === "admin" || conversation.createdBy === actor.id,
+    });
+  }
+
+  async addChatMembers(request, actor, conversationId) {
+    const conversation = this.sql.exec(
+      "SELECT id,type FROM chat_conversations WHERE id=?",
+      conversationId,
+    ).toArray()[0];
+    if (!conversation || conversation.type !== "group") return json({ error: "Групата не постои." }, 404);
+    if (!this.isChatMember(conversationId, actor.id)) return json({ error: "Само член може да додава корисници во групата." }, 403);
+    const body = await readJson(request);
+    const input = Array.isArray(body?.userIds) ? body.userIds : [];
+    const userIds = [...new Set(input.map((id) => cleanText(id, 36)).filter(Boolean))];
+    if (userIds.length < 1 || userIds.length > 50) return json({ error: "Избери од 1 до 50 корисници." }, 400);
+    const added = [];
+    const now = new Date().toISOString();
+    for (const userId of userIds) {
+      const user = userId === "ngad"
+        ? { id: "ngad" }
+        : this.sql.exec("SELECT id FROM users WHERE id=? AND enabled=1", userId).toArray()[0];
+      if (!user) return json({ error: "Еден од избраните корисници не постои или е деактивиран." }, 404);
+      if (this.isChatMember(conversationId, userId)) continue;
+      this.sql.exec(
+        "INSERT OR IGNORE INTO chat_members(conversation_id,user_id,joined_at) VALUES(?,?,?)",
+        conversationId, userId, now,
+      );
+      added.push(userId);
+      this.sql.exec("INSERT INTO audit_events(actor_id,action,target_id) VALUES(?,?,?)", actor.id, "chat-group-member-add", userId);
+    }
+    this.sql.exec("UPDATE chat_conversations SET updated_at=? WHERE id=?", now, conversationId);
+    this.broadcastChat(conversationId, { type: "members", conversationId, action: "changed" });
+    return json({ ok: true, addedCount: added.length });
+  }
+
+  removeChatMember(actor, conversationId, targetUserId) {
+    const conversation = this.sql.exec(
+      "SELECT id,type,created_by AS createdBy FROM chat_conversations WHERE id=?",
+      conversationId,
+    ).toArray()[0];
+    if (!conversation || conversation.type !== "group") return json({ error: "Групата не постои." }, 404);
+    if (!this.isChatMember(conversationId, actor.id)) return json({ error: "Немаш пристап до оваа група." }, 403);
+    if (targetUserId === actor.id) return this.leaveChatGroup(actor, conversationId);
+    if (actor.role !== "admin" && conversation.createdBy !== actor.id) {
+      return json({ error: "Само креирачот или администраторот може да отстрани друг член." }, 403);
+    }
+    if (!this.isChatMember(conversationId, targetUserId)) return json({ error: "Корисникот не е член на групата." }, 404);
+    this.sql.exec("DELETE FROM chat_members WHERE conversation_id=? AND user_id=?", conversationId, targetUserId);
+    this.sql.exec("INSERT INTO audit_events(actor_id,action,target_id) VALUES(?,?,?)", actor.id, "chat-group-member-remove", targetUserId);
+    this.broadcastChat(conversationId, { type: "members", conversationId, action: "changed" });
+    for (const socket of this.ctx.getWebSockets("chat")) {
+      const attachment = socket.deserializeAttachment();
+      if (attachment?.userId === targetUserId) {
+        try { socket.send(JSON.stringify({ type: "members", conversationId, action: "removed" })); } catch {}
+      }
+    }
+    return json({ ok: true });
+  }
+
+  deleteChatGroup(actor, conversationId) {
+    const conversation = this.sql.exec("SELECT id,type FROM chat_conversations WHERE id=?", conversationId).toArray()[0];
+    if (!conversation || conversation.type !== "group") return json({ error: "Групата не постои или не е групен разговор." }, 404);
+    if (!this.isChatMember(conversationId, actor.id)) return json({ error: "Само член на групата може да ја избрише." }, 403);
+    this.broadcastChat(conversationId, { type: "conversation", conversationId, action: "deleted" });
+    this.sql.exec("DELETE FROM chat_messages WHERE conversation_id=?", conversationId);
+    this.sql.exec("DELETE FROM chat_members WHERE conversation_id=?", conversationId);
+    this.sql.exec("DELETE FROM chat_conversations WHERE id=?", conversationId);
+    this.sql.exec("INSERT INTO audit_events(actor_id,action,target_id) VALUES(?,?,?)", actor.id, "chat-group-delete", conversationId);
+    return json({ ok: true });
+  }
+
+  listChatMessages(actor, conversationId) {
+    if (!this.isChatMember(conversationId, actor.id)) return json({ error: "Немаш пристап до овој разговор." }, 403);
+    const cutoff = new Date(Date.now() - 7 * 86400000).toISOString();
+    this.sql.exec("DELETE FROM chat_messages WHERE conversation_id=? AND created_at < ?", conversationId, cutoff);
+    const messages = this.sql.exec(
+      "SELECT m.id,m.sender_id AS senderId,COALESCE(u.display_name,CASE WHEN m.sender_id='ngad' THEN 'NGAD' ELSE 'Корисник' END) AS senderName,m.body,m.created_at AS createdAt " +
+      "FROM chat_messages m LEFT JOIN users u ON u.id=m.sender_id WHERE m.conversation_id=? AND m.created_at>=? ORDER BY m.created_at DESC LIMIT 200",
+      conversationId, cutoff,
+    ).toArray().reverse();
+    return json({ messages });
+  }
+
+  async sendChatMessage(request, actor, conversationId) {
+    if (!this.isChatMember(conversationId, actor.id)) return json({ error: "Немаш пристап до овој разговор." }, 403);
+    const body = await readJson(request);
+    const message = cleanText(body?.body, 4000);
+    if (!message) return json({ error: "Пораката не може да биде празна." }, 400);
+    const now = new Date().toISOString();
+    const id = crypto.randomUUID();
+    this.sql.exec("INSERT INTO chat_messages(id,conversation_id,sender_id,body,created_at) VALUES(?,?,?,?,?)", id, conversationId, actor.id, message, now);
+    this.sql.exec("UPDATE chat_conversations SET updated_at=? WHERE id=?", now, conversationId);
+    this.broadcastChat(conversationId, { type: "message", conversationId });
+    return json({ id, createdAt: now }, 201);
+  }
+
+  connectChat(request, actor) {
+    if ((request.headers.get("Upgrade") || "").toLowerCase() !== "websocket") return json({ error: "WebSocket upgrade required." }, 426);
+    const pair = new WebSocketPair();
+    const [client, server] = Object.values(pair);
+    server.serializeAttachment({ userId: actor.id });
+    this.ctx.acceptWebSocket(server, ["chat"]);
+    return new Response(null, { status: 101, webSocket: client });
+  }
+
+  broadcastChat(conversationId, event) {
+    const payload = JSON.stringify(event);
+    for (const socket of this.ctx.getWebSockets("chat")) {
+      const attachment = socket.deserializeAttachment();
+      if (!attachment?.userId || !this.isChatMember(conversationId, attachment.userId)) continue;
+      try { socket.send(payload); } catch { try { socket.close(1011, "chat broadcast failed"); } catch {} }
+    }
+  }
+
+  async createRequest(request, actor) {
+    if (!SOURCE_ROLES.has(actor.role)) return json({ error: "Само затвореното, отвореното и полуотвореното одделение може да испраќа барања до директорот." }, 403);
+    const body = await readJson(request);
+    const requestType = body?.requestType;
+    const otherRequestType = cleanText(body?.otherRequestType, 120);
+    const applicantName = cleanText(body?.applicantName, 120);
+    const applicantId = cleanText(body?.applicantId, 32);
+    const applicantWing = cleanText(body?.applicantWing, 120);
+    const message = cleanText(body?.body, 6000);
+    const answers = [body?.rightToRequest, body?.reportOrSanction, body?.activeBan];
+    const validAnswer = (value) => ["yes", "no", "unknown"].includes(value);
+    const oneTimeVisit = body?.oneTimeVisit === true;
+    const noPreviousOneTimeVisit = body?.noPreviousOneTimeVisit === true;
+    const lastOneTimeVisit = typeof body?.lastOneTimeVisit === "string" ? body.lastOneTimeVisit : "";
+    const offlineId = body?.offlineId == null ? "" : cleanText(body.offlineId, 32).toLowerCase();
+    const offlineCreatedAt = body?.offlineCreatedAt == null ? "" : cleanText(body.offlineCreatedAt, 40);
+    const validDate = (value) => /^\d{4}-\d{2}-\d{2}$/.test(value)
+      && Number.isFinite(Date.parse(value + "T00:00:00Z"))
+      && new Date(value + "T00:00:00Z").toISOString().slice(0, 10) === value;
+    if (!["molba", "baranje", "other"].includes(requestType)
+      || (requestType === "other" && otherRequestType.length < 2)
+      || applicantName.length < 3
+      || !/^\d{1,32}$/.test(applicantId)
+      || !applicantWing
+      || message.length < 10
+      || !answers.every(validAnswer)
+      || (oneTimeVisit && !noPreviousOneTimeVisit && !validDate(lastOneTimeVisit))
+      || (oneTimeVisit && noPreviousOneTimeVisit && lastOneTimeVisit)
+      || (!oneTimeVisit && (noPreviousOneTimeVisit || lastOneTimeVisit))
+      || (offlineId && !/^[a-f0-9]{32}$/.test(offlineId))
+      || (!!offlineId !== !!offlineCreatedAt)
+      || (offlineCreatedAt && !Number.isFinite(Date.parse(offlineCreatedAt)))) {
+      return json({ error: "Пополнете ги задолжителните податоци, прашањата и податокот за еднократната посета." }, 400);
+    }
+    if (offlineId) {
+      const alreadyUploaded = this.sql.exec("SELECT id FROM requests WHERE offline_id=?", offlineId).toArray()[0];
+      if (alreadyUploaded) return json({ duplicate: true });
+    }
+    const typeLabels = { molba: "Молба", baranje: "Барање", other: "Друго барање" };
+    const title = (requestType === "other"
+      ? typeLabels[requestType] + ": " + otherRequestType
+      : typeLabels[requestType]) + " — " + applicantName;
+    const id = crypto.randomUUID();
+    const now = new Date().toISOString();
+    const requestNumber = "EP-" + now.slice(0, 4) + "-" + randomHex(4).toUpperCase();
+    this.sql.exec(
+      "INSERT INTO requests(id,request_number,created_by,title,body,status,created_at,updated_at,request_type,other_request_type,applicant_name,applicant_id,applicant_wing,right_to_request,report_or_sanction,active_ban,one_time_visit,no_previous_one_time_visit,last_one_time_visit,offline_id,offline_created_at) VALUES(?,?,?,?,?,'pending_director',?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+      id, requestNumber, actor.id, title, message, now, now, requestType, otherRequestType,
+      applicantName, applicantId, applicantWing, body.rightToRequest, body.reportOrSanction,
+      body.activeBan, oneTimeVisit ? 1 : 0, noPreviousOneTimeVisit ? 1 : 0,
+      oneTimeVisit && !noPreviousOneTimeVisit ? lastOneTimeVisit : null,
+      offlineId || null, offlineCreatedAt || null,
+    );
+    this.sql.exec("INSERT INTO audit_events(actor_id,action,target_id) VALUES(?,?,?)", actor.id, "submit-request", id);
+    return json({ id, requestNumber, status: "pending_director" }, 201);
+  }
+
+  async decideRequest(request, actor, id) {
+    if (actor.role !== "director") return json({ error: "Само директорот може да одлучува." }, 403);
+    const body = await readJson(request);
+    if (!["approve", "reject"].includes(body?.decision)) return json({ error: "Избери одобрување или одбивање." }, 400);
+    const item = this.sql.exec("SELECT * FROM requests WHERE id=?", id).toArray()[0];
+    if (!item || item.status !== "pending_director") return json({ error: "Барањето веќе е обработено или не постои." }, 404);
+    const status = body.decision === "approve" ? "approved" : "rejected";
+    const note = cleanText(body.note, 1000);
+    const now = new Date().toISOString();
+    this.sql.exec("UPDATE requests SET status=?,director_note=?,updated_at=?,decided_at=? WHERE id=? AND status='pending_director'", status, note, now, now, id);
+    this.sql.exec("INSERT INTO audit_events(actor_id,action,target_id) VALUES(?,?,?)", actor.id, status, id);
+    return json({ ok: true, status });
+  }
+
+  async forwardRequest(request, actor, id) {
+    if (!SOURCE_ROLES.has(actor.role)) return json({ error: "Само испраќачот може да препрати одобрено барање." }, 403);
+    const body = await readJson(request);
+    const recipients = Array.isArray(body?.recipients) ? [...new Set(body.recipients)] : [];
+    if (!recipients.length || recipients.some((role) => !TARGET_ROLES.has(role))) return json({ error: "Избери главна капија и/или посетувална." }, 400);
+    const item = this.sql.exec("SELECT * FROM requests WHERE id=? AND created_by=?", id, actor.id).toArray()[0];
+    if (!item || item.status !== "approved") return json({ error: "Може да се препрати само одобрено барање." }, 409);
+    const now = new Date().toISOString();
+    this.sql.exec("UPDATE requests SET status='forwarded',recipient_roles=?,updated_at=?,forwarded_at=? WHERE id=? AND status='approved'", JSON.stringify(recipients), now, now, id);
+    this.sql.exec("INSERT INTO audit_events(actor_id,action,target_id) VALUES(?,?,?)", actor.id, "forward-request", id);
+    return json({ ok: true, recipients });
+  }
+
+  async connectVisits(request, actor) {
+    if ((request.headers.get("Upgrade") || "").toLowerCase() !== "websocket") {
+      return json({ error: "WebSocket upgrade required." }, 426);
+    }
+    const pair = new WebSocketPair();
+    const [client, server] = Object.values(pair);
+    server.serializeAttachment({ userId: actor.id });
+    this.ctx.acceptWebSocket(server, ["visits"]);
+    return new Response(null, { status: 101, webSocket: client });
+  }
+
+  listVisits(url) {
+    const from = url.searchParams.get("from") || "";
+    const to = url.searchParams.get("to") || "";
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to)) {
+      return json({ error: "Периодот на календарот не е валиден." }, 400);
+    }
+    const start = Date.parse(from + "T00:00:00Z");
+    const end = Date.parse(to + "T00:00:00Z");
+    if (!Number.isFinite(start) || !Number.isFinite(end) || end < start || end - start > 31 * 86400000) {
+      return json({ error: "Избери календарски период до 32 дена." }, 400);
+    }
+    const visits = this.sql.exec(
+      "SELECT id,visit_date AS date,group_number AS groupNumber,visit_type AS type,time_text AS time,details,updated_by_name AS updatedBy,updated_at AS updatedAt FROM visits WHERE visit_date>=? AND visit_date<=? ORDER BY visit_date,CASE WHEN visit_type='group' THEN 0 ELSE 1 END,group_number,time_text",
+      from, to,
+    ).toArray();
+    return json({ visits });
+  }
+
+  listVisitBookings(url) {
+    const from = url.searchParams.get("from") || "";
+    const to = url.searchParams.get("to") || "";
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to)) {
+      return json({ error: "Периодот на календарот не е валиден." }, 400);
+    }
+    const start = Date.parse(from + "T00:00:00Z");
+    const end = Date.parse(to + "T00:00:00Z");
+    if (!Number.isFinite(start) || !Number.isFinite(end) || end < start || end - start > 31 * 86400000) {
+      return json({ error: "Избери календарски период до 32 дена." }, 400);
+    }
+    const bookings = this.sql.exec(
+      "SELECT id,visit_date AS date,group_number AS groupNumber,table_number AS tableNumber,booking_name AS bookingName,booking_id_number AS bookingIdNumber,visited_person_name AS visitedPersonName,one_time_visit AS oneTimeVisit,created_by_name AS createdBy,created_at AS createdAt,updated_at AS updatedAt FROM visit_bookings WHERE visit_date>=? AND visit_date<=? ORDER BY visit_date,group_number,table_number",
+      from, to,
+    ).toArray().map((row) => ({ ...row, oneTimeVisit: !!row.oneTimeVisit }));
+    return json({ bookings });
+  }
+
+  async saveVisitBooking(request, actor) {
+    const body = await readJson(request);
+    const date = typeof body?.date === "string" ? body.date : "";
+    const groupNumber = Number(body?.groupNumber);
+    const bookingName = cleanText(body?.bookingName, 120);
+    const bookingIdNumber = cleanText(body?.bookingIdNumber, 32);
+    const visitedPersonName = cleanText(body?.visitedPersonName, 120);
+    const oneTimeVisit = body?.oneTimeVisit === true;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)
+      || !Number.isFinite(Date.parse(date + "T00:00:00Z"))
+      || new Date(date + "T00:00:00Z").toISOString().slice(0, 10) !== date) {
+      return json({ error: "Датумот не е валиден." }, 400);
+    }
+    if (date < currentSkopjeDate()) return json({ error: "Не може да резервираш посета за датум што поминал." }, 400);
+    const weekday = new Date(date + "T00:00:00Z").getUTCDay();
+    const maxGroup = weekday === 0 || weekday === 6 ? 3 : 1;
+    if (!Number.isInteger(groupNumber) || groupNumber < 1 || groupNumber > maxGroup) {
+      return json({ error: weekday === 0 || weekday === 6
+        ? "За сабота и недела се дозволени групи 1, 2 и 3."
+        : "Од понеделник до петок е дозволена само група 1." }, 400);
+    }
+    if (bookingName.length < 3 || !/^\d{1,32}$/.test(bookingIdNumber) || visitedPersonName.length < 2) {
+      return json({ error: "Внеси име на лицето што закажува, неговиот ID-број и име на лицето што ќе го посети." }, 400);
+    }
+
+    const now = new Date().toISOString();
+    const actorName = actor.display_name || actor.username;
+    if (body?.id) {
+      const id = cleanText(body.id, 36);
+      const existing = this.sql.exec("SELECT id,visit_date AS date,group_number AS groupNumber,table_number AS tableNumber FROM visit_bookings WHERE id=?", id).toArray()[0];
+      if (!existing) return json({ error: "Резервацијата не е пронајдена." }, 404);
+      this.sql.exec(
+        "UPDATE visit_bookings SET booking_name=?,booking_id_number=?,visited_person_name=?,one_time_visit=?,created_by=?,created_by_name=?,updated_at=? WHERE id=?",
+        bookingName, bookingIdNumber, visitedPersonName, oneTimeVisit ? 1 : 0, actor.id, actorName, now, id,
+      );
+      this.sql.exec("INSERT INTO audit_events(actor_id,action,target_id) VALUES(?,?,?)", actor.id, "edit-visit-booking", id);
+      this.broadcastVisits({ type: "visits.changed", booking: true, id, date: existing.date, changedAt: now });
+      const booking = this.sql.exec(
+        "SELECT id,visit_date AS date,group_number AS groupNumber,table_number AS tableNumber,booking_name AS bookingName,booking_id_number AS bookingIdNumber,visited_person_name AS visitedPersonName,one_time_visit AS oneTimeVisit,created_by_name AS createdBy,created_at AS createdAt,updated_at AS updatedAt FROM visit_bookings WHERE id=?",
+        id,
+      ).toArray()[0];
+      return json({ booking: { ...booking, oneTimeVisit: !!booking.oneTimeVisit } });
+    }
+
+    for (let tableNumber = 1; tableNumber <= 12; tableNumber += 1) {
+      const id = crypto.randomUUID();
+      this.sql.exec(
+        "INSERT INTO visit_bookings(id,visit_date,group_number,table_number,booking_name,booking_id_number,visited_person_name,one_time_visit,created_by,created_by_name,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(visit_date,group_number,table_number) DO NOTHING",
+        id, date, groupNumber, tableNumber, bookingName, bookingIdNumber, visitedPersonName, oneTimeVisit ? 1 : 0, actor.id, actorName, now, now,
+      );
+      const booking = this.sql.exec(
+        "SELECT id,visit_date AS date,group_number AS groupNumber,table_number AS tableNumber,booking_name AS bookingName,booking_id_number AS bookingIdNumber,visited_person_name AS visitedPersonName,one_time_visit AS oneTimeVisit,created_by_name AS createdBy,created_at AS createdAt,updated_at AS updatedAt FROM visit_bookings WHERE id=?",
+        id,
+      ).toArray()[0];
+      if (booking) {
+        this.sql.exec("INSERT INTO audit_events(actor_id,action,target_id) VALUES(?,?,?)", actor.id, "create-visit-booking", id);
+        this.broadcastVisits({ type: "visits.changed", booking: true, id, date, changedAt: now });
+        return json({ booking: { ...booking, oneTimeVisit: !!booking.oneTimeVisit } }, 201);
+      }
+    }
+    return json({ error: "Сите 12 маси за оваа група се резервирани." }, 409);
+  }
+
+  deleteVisitBooking(actor, id) {
+    const existing = this.sql.exec("SELECT id,visit_date AS date FROM visit_bookings WHERE id=?", id).toArray()[0];
+    if (!existing) return json({ error: "Резервацијата не е пронајдена." }, 404);
+    this.sql.exec("DELETE FROM visit_bookings WHERE id=?", id);
+    this.sql.exec("INSERT INTO audit_events(actor_id,action,target_id) VALUES(?,?,?)", actor.id, "delete-visit-booking", id);
+    this.broadcastVisits({ type: "visits.changed", booking: true, id, date: existing.date, deleted: true, changedAt: new Date().toISOString() });
+    return json({ ok: true });
+  }
+
+  async saveVisit(request, actor) {
+    const body = await readJson(request);
+    const date = typeof body?.date === "string" ? body.date : "";
+    const type = body?.type;
+    const groupNumber = body?.groupNumber == null ? null : Number(body.groupNumber);
+    const time = cleanText(body?.time, 40);
+    const details = cleanText(body?.details, 1200);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(Date.parse(date + "T00:00:00Z")) || new Date(date + "T00:00:00Z").toISOString().slice(0, 10) !== date) {
+      return json({ error: "Датумот не е валиден." }, 400);
+    }
+    const weekday = new Date(date + "T00:00:00Z").getUTCDay();
+    const maxGroup = weekday === 0 || weekday === 6 ? 3 : 1;
+    if (type === "group") {
+      if (!Number.isInteger(groupNumber) || groupNumber < 1 || groupNumber > maxGroup) {
+        return json({ error: weekday === 0 || weekday === 6 ? "За сабота и недела се дозволени три групи." : "Од понеделник до петок е дозволена една група." }, 400);
+      }
+    } else if (type === "free_viewing" && groupNumber === null) {
+      const count = this.sql.exec("SELECT COUNT(*) AS count FROM visits WHERE visit_date=? AND visit_type='free_viewing'", date).toArray()[0]?.count || 0;
+      if (!body?.id && Number(count) >= 20) return json({ error: "Достигнат е дневниот лимит за слободни видувања." }, 400);
+    } else {
+      return json({ error: "Избраниот тип на посета не е валиден." }, 400);
+    }
+    const existing = body?.id
+      ? this.sql.exec("SELECT * FROM visits WHERE id=?", cleanText(body.id, 36)).toArray()[0]
+      : type === "group"
+        ? this.sql.exec("SELECT * FROM visits WHERE visit_date=? AND group_number=? AND visit_type='group'", date, groupNumber).toArray()[0]
+        : null;
+    if (body?.id && !existing) return json({ error: "Посетата не е пронајдена." }, 404);
+    const id = existing?.id || crypto.randomUUID();
+    if (existing && (existing.visit_type !== type || existing.visit_date !== date || Number(existing.group_number) !== Number(groupNumber))) {
+      return json({ error: "Датумот и групата на постојната посета не може да се менуваат. Избриши ја и додади нова." }, 400);
+    }
+    const now = new Date().toISOString();
+    const actorName = actor.display_name || actor.username;
+    if (type === "group") {
+      if (existing) {
+        this.sql.exec("UPDATE visits SET time_text=?,details=?,updated_by=?,updated_by_name=?,updated_at=? WHERE id=?", time, details, actor.id, actorName, now, id);
+      } else {
+        this.sql.exec("INSERT INTO visits(id,visit_date,group_number,visit_type,time_text,details,updated_by,updated_by_name,updated_at) VALUES(?,?,?,'group',?,?,?,?,?)", id, date, groupNumber, time, details, actor.id, actorName, now);
+      }
+    } else {
+      if (existing) {
+        this.sql.exec("UPDATE visits SET time_text=?,details=?,updated_by=?,updated_by_name=?,updated_at=? WHERE id=?", time, details, actor.id, actorName, now, id);
+      } else {
+        this.sql.exec("INSERT INTO visits(id,visit_date,group_number,visit_type,time_text,details,updated_by,updated_by_name,updated_at) VALUES(?,?,NULL,'free_viewing',?,?,?,?,?)", id, date, time, details, actor.id, actorName, now);
+      }
+    }
+    this.sql.exec("INSERT INTO audit_events(actor_id,action,target_id) VALUES(?,?,?)", actor.id, "save-visit", id);
+    this.broadcastVisits({ type: "visits.changed", id, date, changedAt: now });
+    return json({ id, date, type, groupNumber, time, details, updatedBy: actorName, updatedAt: now }, existing ? 200 : 201);
+  }
+
+  deleteVisit(actor, id) {
+    const existing = this.sql.exec("SELECT id,visit_date AS date FROM visits WHERE id=?", id).toArray()[0];
+    if (!existing) return json({ error: "Посетата не е пронајдена." }, 404);
+    this.sql.exec("DELETE FROM visits WHERE id=?", id);
+    this.sql.exec("INSERT INTO audit_events(actor_id,action,target_id) VALUES(?,?,?)", actor.id, "delete-visit", id);
+    this.broadcastVisits({ type: "visits.changed", id, date: existing.date, deleted: true, changedAt: new Date().toISOString() });
+    return json({ ok: true });
+  }
+
+  broadcastVisits(event) {
+    const payload = JSON.stringify(event);
+    for (const socket of this.ctx.getWebSockets("visits")) {
+      try { socket.send(payload); } catch { try { socket.close(1011, "broadcast failed"); } catch {} }
+    }
+  }
+
+  webSocketMessage(socket, message) {
+    if (message === "ping") socket.send("pong");
+  }
+
+  webSocketClose(socket) {
+    try { socket.close(); } catch {}
+  }
+
+  webSocketError(socket) {
+    try { socket.close(1011, "socket error"); } catch {}
+  }
 }
 
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
-    const method = request.method.toUpperCase();
-    const path = url.pathname;
-
-    if (path === "/api/health" && method === "GET") {
-      return json({ ok: true, service: "zdnp-e-podnesoci-app-api", mode: "presentation-no-database" });
+    if (url.pathname === "/api/health" && request.method === "GET") {
+      const id = env.APP_STORE.idFromName("zdnp-e-podnesoci");
+      return env.APP_STORE.get(id).fetch(request);
     }
-
-    if (path === "/api/login" && method === "POST") {
-      const body = await readJson(request);
-      if (!body || typeof body.username !== "string" || typeof body.password !== "string") {
-        return json({ error: "invalid credentials" }, 401);
-      }
-      if (!env.NGAD_LOGIN_PASSWORD || !env.SESSION_SIGNING_KEY) {
-        return json({ error: "NGAD sign-in is not configured on the isolated app service" }, 503);
-      }
-      const validUser = body.username.trim().toUpperCase() === "NGAD";
-      if (!validUser || !constantTimeEqual(body.password, env.NGAD_LOGIN_PASSWORD)) {
-        return json({ error: "invalid credentials" }, 401);
-      }
-      const sid = await createSessionId(env);
-      return json(
-        { ok: true, mustChangePassword: false },
-        200,
-        { "set-cookie": sessionCookie(sid, SESSION_SECONDS) },
-      );
-    }
-
-    if (path === "/api/logout" && method === "POST") {
-      return json({ ok: true }, 200, { "set-cookie": sessionCookie("", 0) });
-    }
-
-    if (!(await authenticated(request, env))) return json({ error: "unauthorized" }, 401);
-
-    if (path === "/api/me" && method === "GET") {
-      return json({
-        id: "demo-ngad",
-        username: "NGAD",
-        role: "institution_admin",
-        institutionId: "IDR",
-        mustChangePassword: false,
-        centralAdmin: true,
-        temporaryTestAccess: false,
-        presentationMode: true,
-      });
-    }
-
-    if (path === "/api/users" && method === "GET") return json({ users: DEMO_USERS });
-    if (path === "/api/cases" && method === "GET") return json({ cases: DEMO_CASES });
-    if (path === "/api/analytics" && method === "GET") {
-      return json({ total: DEMO_EVENTS.length, byAction: [], recent: DEMO_EVENTS });
-    }
-
-    if (path === "/api/change-password" && method === "POST") {
-      return json({ error: "Во презентацискиот режим лозинката се менува преку GitHub Secret NGAD_LOGIN_PASSWORD." }, 409);
-    }
-
-    if (path === "/api/admin/recover-ngad" && method === "POST") {
-      return json({ error: "Во оваа презентациска верзија обновата се прави преку GitHub Secret NGAD_LOGIN_PASSWORD." }, 409);
-    }
-
-    return json({ error: "not found" }, 404);
+    if (!url.pathname.startsWith("/api/")) return json({ error: "not found" }, 404);
+    if (!env.APP_STORE) return json({ error: "Складиштето на апликацијата не е поставено." }, 503);
+    const id = env.APP_STORE.idFromName("zdnp-e-podnesoci");
+    return env.APP_STORE.get(id).fetch(request);
   },
 };

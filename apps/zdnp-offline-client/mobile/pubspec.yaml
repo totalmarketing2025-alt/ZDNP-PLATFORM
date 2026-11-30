@@ -1,0 +1,24 @@
+name: zdnp_offline_client
+description: ZDNP e-PODNESOCI encrypted offline request client.
+publish_to: none
+version: 0.1.0+1
+
+environment:
+  sdk: ">=3.13.0 <4.0.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_localizations:
+    sdk: flutter
+  file_picker: ^13.4.1
+  cryptography: ^2.9.0
+  cryptography_flutter: ^2.3.4
+  encrypt: ^5.0.3
+  crypto: ^3.0.6
+
+dev_dependencies:
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true
