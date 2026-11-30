@@ -309,3 +309,59 @@ test("duplicate usernames return HTTP 409 and do not escape the Worker error han
   assert.equal(duplicate.status, 409, JSON.stringify(result));
   assert.match(result.error, /веќе постои/i);
 });
+
+test("visit bookings reserve twelve tables per group and support shared edits", async () => {
+  const store = makeStore();
+  const cookie = await loginAsNgad(store);
+  const payload = {
+    date: "2026-12-05",
+    groupNumber: 2,
+    bookingName: "Test Visitor",
+    bookingIdNumber: "000123456",
+    visitedPersonName: "Person Visited",
+    oneTimeVisit: true,
+  };
+
+  const first = await send(store, "/api/visit-bookings", { method: "POST", cookie, body: payload });
+  const firstBody = await first.json();
+  assert.equal(first.status, 201, JSON.stringify(firstBody));
+  assert.equal(firstBody.booking.tableNumber, 1);
+  assert.equal(firstBody.booking.bookingIdNumber, "000123456");
+  assert.equal(firstBody.booking.oneTimeVisit, true);
+
+  const edited = await send(store, "/api/visit-bookings", {
+    method: "POST",
+    cookie,
+    body: { ...payload, id: firstBody.booking.id, bookingName: "Edited Visitor", oneTimeVisit: false },
+  });
+  const editedBody = await edited.json();
+  assert.equal(edited.status, 200, JSON.stringify(editedBody));
+  assert.equal(editedBody.booking.tableNumber, 1);
+  assert.equal(editedBody.booking.bookingName, "Edited Visitor");
+  assert.equal(editedBody.booking.oneTimeVisit, false);
+
+  const invalidWeekdayGroup = await send(store, "/api/visit-bookings", {
+    method: "POST", cookie, body: { ...payload, date: "2026-12-01", groupNumber: 2 },
+  });
+  assert.equal(invalidWeekdayGroup.status, 400);
+
+  const weekendGroup3 = { ...payload, date: "2026-12-06", groupNumber: 3, oneTimeVisit: false };
+  for (let table = 1; table <= 12; table += 1) {
+    const response = await send(store, "/api/visit-bookings", { method: "POST", cookie, body: weekendGroup3 });
+    assert.equal(response.status, 201, await response.text());
+    const { booking } = await response.json();
+    assert.equal(booking.tableNumber, table);
+  }
+  const full = await send(store, "/api/visit-bookings", { method: "POST", cookie, body: weekendGroup3 });
+  assert.equal(full.status, 409);
+  assert.match((await full.json()).error, /12 маси/);
+
+  const listed = await send(store, "/api/visit-bookings?from=2026-12-05&to=2026-12-06", { cookie });
+  const bookings = (await listed.json()).bookings;
+  assert.equal(bookings.length, 13);
+
+  const deleted = await send(store, "/api/visit-bookings/" + firstBody.booking.id, { method: "DELETE", cookie, body: {} });
+  assert.equal(deleted.status, 200);
+  const afterDelete = await send(store, "/api/visit-bookings?from=2026-12-05&to=2026-12-05", { cookie });
+  assert.equal((await afterDelete.json()).bookings.length, 0);
+});
