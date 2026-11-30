@@ -56,3 +56,16 @@ jobs:
           name: zdnp-offline-client-windows
           path: apps/zdnp-offline-client/windows/bin/Release/**
           if-no-files-found: error
+
+  worker_syntax:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: cloudflare-e-podnesoci-app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Check standalone Worker syntax
+        run: node --check src/worker.js
