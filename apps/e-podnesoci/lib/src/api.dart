@@ -274,9 +274,11 @@ class PortalApi {
     final uri = _baseUri.resolve('/api/visits/live').replace(
       scheme: _baseUri.scheme == 'https' ? 'wss' : 'ws',
     );
-    return WebSocket.connect(uri.toString(), headers: {
+    final socket = await WebSocket.connect(uri.toString(), headers: {
       HttpHeaders.cookieHeader: 'sid=$_sessionId',
     }).timeout(const Duration(seconds: 12));
+    socket.pingInterval = const Duration(seconds: 25);
+    return socket;
   }
 
   Future<Map<String, dynamic>> get(String path) async =>
