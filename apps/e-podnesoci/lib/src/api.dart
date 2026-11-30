@@ -2,8 +2,6 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:file_picker/file_picker.dart' as file_picker;
-
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 class ApiException implements Exception {
@@ -207,7 +205,7 @@ class PortalApi {
   }
 
   Future<void> uploadChatAttachment(String id, Uint8List bytes, String fileName, String? mimeType, String caption) async {
-    if (bytes == null || bytes.isEmpty) throw const ApiException('Не може да се прочита избраната датотека.');
+    if (bytes.isEmpty) throw const ApiException('Не може да се прочита избраната датотека.');
     if (bytes.length > 10 * 1024 * 1024) throw const ApiException('Дозволени се прилози до 10 MB.');
     if (_sessionId == null) throw const ApiException('Сесијата е истечена.');
     final boundary = 'zdnp_' + DateTime.now().microsecondsSinceEpoch.toString();
