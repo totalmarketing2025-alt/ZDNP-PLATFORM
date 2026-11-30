@@ -2,6 +2,7 @@ const encoder = new TextEncoder();
 const SESSION_MS = 8 * 60 * 60 * 1000;
 const SESSION_COOKIE = "sid";
 export const PBKDF2_ITERATIONS = 100_000;
+const CHAT_ATTACHMENT_MAX_BYTES = 10 * 1024 * 1024;
 const ROLES = new Set(["admin", "director", "closed_unit", "open_unit", "semi_open_unit", "main_gate", "visitation"]);
 const SOURCE_ROLES = new Set(["closed_unit", "open_unit", "semi_open_unit"]);
 const TARGET_ROLES = new Set(["main_gate", "visitation"]);
@@ -117,7 +118,8 @@ export class EPodnesociStore {
       CREATE INDEX IF NOT EXISTS chat_members_user ON chat_members(user_id,conversation_id);
       CREATE TABLE IF NOT EXISTS chat_messages (
         id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL, sender_id TEXT NOT NULL,
-        body TEXT NOT NULL, created_at TEXT NOT NULL
+        body TEXT NOT NULL, created_at TEXT NOT NULL,
+        attachment_id TEXT, attachment_name TEXT, attachment_type TEXT, attachment_size INTEGER
       );
       CREATE INDEX IF NOT EXISTS chat_messages_recent ON chat_messages(conversation_id,created_at DESC);
       CREATE INDEX IF NOT EXISTS chat_messages_by_created_at ON chat_messages(created_at);
@@ -151,6 +153,12 @@ export class EPodnesociStore {
       if (!requestColumns.has(column)) this.sql.exec(`ALTER TABLE requests ADD COLUMN ${column} ${definition}`);
     }
     this.sql.exec("CREATE UNIQUE INDEX IF NOT EXISTS requests_offline_id_unique ON requests(offline_id) WHERE offline_id IS NOT NULL");
+    const chatColumns = new Set(this.sql.exec("PRAGMA table_info(chat_messages)").toArray().map((column) => column.name));
+    for (const [column, definition] of [
+      ["attachment_id", "TEXT"], ["attachment_name", "TEXT"], ["attachment_type", "TEXT"], ["attachment_size", "INTEGER"],
+    ]) {
+      if (!chatColumns.has(column)) this.sql.exec("ALTER TABLE chat_messages ADD COLUMN " + column + " " + definition);
+    }
   }
 
   async fetch(request) {
@@ -176,7 +184,11 @@ export class EPodnesociStore {
       if (method !== "GET" && method !== "HEAD") {
         const origin = request.headers.get("origin");
         if (origin && origin !== url.origin) return json({ error: "invalid origin" }, 403);
-        if (!(request.headers.get("content-type") || "").toLowerCase().includes("application/json")) return json({ error: "JSON required" }, 415);
+        const isChatAttachmentUpload = method === "POST" && /^\\/api\\/chat\\/conversations\\/[^/]+\\/attachments$/.test(path);
+        const contentType = (request.headers.get("content-type") || "").toLowerCase();
+        if (!contentType.includes("application/json") && !(isChatAttachmentUpload && contentType.startsWith("multipart/form-data; boundary="))) {
+          return json({ error: "JSON or chat attachment upload required" }, 415);
+        }
       }
 
       if (path === "/api/me" && method === "GET") return json({ id: actor.id, username: actor.username, displayName: actor.display_name, role: actor.role, roleLabel: ROLE_LABELS[actor.role], mustChangePassword: !!actor.must_change_password, centralAdmin: actor.role === "admin" });
@@ -209,6 +221,8 @@ export class EPodnesociStore {
         }
         if (action === "messages" && method === "GET") return this.listChatMessages(actor, conversationId);
         if (action === "messages" && method === "POST") return await this.sendChatMessage(request, actor, conversationId);
+        if (action === "attachments" && method === "POST" && chatParts.length === 5) return await this.uploadChatAttachment(request, actor, conversationId);
+        if (action === "attachments" && method === "GET" && chatParts.length === 6) return await this.getChatAttachment(actor, conversationId, chatParts[5]);
         if (!action && method === "DELETE") return this.deleteChatGroup(actor, conversationId);
       }
       if (path === "/api/requests" && method === "GET") return this.listRequests(actor, url);
@@ -403,7 +417,12 @@ export class EPodnesociStore {
   async alarm() {
     const now = Date.now();
     this.sql.exec("DELETE FROM requests WHERE created_at < ?", new Date(now - 30 * 86400000).toISOString());
-    this.sql.exec("DELETE FROM chat_messages WHERE created_at < ?", new Date(now - 7 * 86400000).toISOString());
+    const chatCutoff = new Date(now - 7 * 86400000).toISOString();
+    const expiredMessages = this.sql.exec("SELECT id,attachment_id,conversation_id FROM chat_messages WHERE created_at < ?", chatCutoff).toArray();
+    for (const message of expiredMessages) {
+      if (message.attachment_id) await this.ctx.storage.delete(this.chatAttachmentKey(message.conversation_id, message.attachment_id));
+    }
+    this.sql.exec("DELETE FROM chat_messages WHERE created_at < ?", chatCutoff);
     const staleDirects = this.sql.exec(
       "SELECT id FROM chat_conversations WHERE type='direct' AND updated_at < ?",
       new Date(now - 7 * 86400000).toISOString(),
@@ -580,11 +599,12 @@ export class EPodnesociStore {
     return json({ ok: true });
   }
 
-  deleteChatGroup(actor, conversationId) {
+  async deleteChatGroup(actor, conversationId) {
     const conversation = this.sql.exec("SELECT id,type FROM chat_conversations WHERE id=?", conversationId).toArray()[0];
     if (!conversation || conversation.type !== "group") return json({ error: "Групата не постои или не е групен разговор." }, 404);
     if (!this.isChatMember(conversationId, actor.id)) return json({ error: "Само член на групата може да ја избрише." }, 403);
     this.broadcastChat(conversationId, { type: "conversation", conversationId, action: "deleted" });
+    await this.deleteChatAttachments(conversationId);
     this.sql.exec("DELETE FROM chat_messages WHERE conversation_id=?", conversationId);
     this.sql.exec("DELETE FROM chat_members WHERE conversation_id=?", conversationId);
     this.sql.exec("DELETE FROM chat_conversations WHERE id=?", conversationId);
@@ -592,12 +612,91 @@ export class EPodnesociStore {
     return json({ ok: true });
   }
 
-  listChatMessages(actor, conversationId) {
+  chatAttachmentKey(conversationId, attachmentId) {
+    return "chat-attachment:" + conversationId + ":" + attachmentId;
+  }
+
+  async deleteChatAttachments(conversationId) {
+    const items = this.sql.exec("SELECT attachment_id FROM chat_messages WHERE conversation_id=? AND attachment_id IS NOT NULL", conversationId).toArray();
+    for (const item of items) await this.ctx.storage.delete(this.chatAttachmentKey(conversationId, item.attachment_id));
+  }
+
+  async uploadChatAttachment(request, actor, conversationId) {
+    if (!this.isChatMember(conversationId, actor.id)) return json({ error: "Немаш пристап до овој разговор." }, 403);
+    const announcedSize = Number(request.headers.get("content-length") || 0);
+    if (announcedSize > CHAT_ATTACHMENT_MAX_BYTES + 64 * 1024) return json({ error: "Прилогот е поголем од дозволените 10 MB." }, 413);
+    let form;
+    try { form = await request.formData(); } catch { return json({ error: "Прилогот не може да се прочита." }, 400); }
+    const file = form.get("file");
+    if (!file || typeof file.arrayBuffer !== "function") return json({ error: "Избери фотографија или датотека." }, 400);
+    if (file.size < 1 || file.size > CHAT_ATTACHMENT_MAX_BYTES) return json({ error: "Дозволени се прилози до 10 MB." }, 413);
+    const caption = cleanText(form.get("caption"), 4000);
+    const rawName = typeof file.name === "string" ? file.name : "attachment";
+    const fileName = rawName.replace(/[\\u0000-\\u001f\\u007f]/g, "").replace(/[\\/\\\\]/g, "_").trim().slice(0, 160) || "attachment";
+    const requestedType = typeof file.type === "string" ? file.type.toLowerCase() : "";
+    const fileType = /^[a-z0-9][a-z0-9!#  listChatMessages(actor, conversationId) {
     if (!this.isChatMember(conversationId, actor.id)) return json({ error: "Немаш пристап до овој разговор." }, 403);
     const cutoff = new Date(Date.now() - 7 * 86400000).toISOString();
     this.sql.exec("DELETE FROM chat_messages WHERE conversation_id=? AND created_at < ?", conversationId, cutoff);
     const messages = this.sql.exec(
-      "SELECT m.id,m.sender_id AS senderId,COALESCE(u.display_name,CASE WHEN m.sender_id='ngad' THEN 'NGAD' ELSE 'Корисник' END) AS senderName,m.body,m.created_at AS createdAt " +
+      "SELECT m.id,m.sender_id AS senderId,COALESCE(u.display_name,CASE WHEN m.sender_id='ngad' THEN 'NGAD' ELSE 'Корисник' END) AS senderName,m.body,m.created_at AS createdAt " +^_.+-]*\\/[a-z0-9][a-z0-9!#  listChatMessages(actor, conversationId) {
+    if (!this.isChatMember(conversationId, actor.id)) return json({ error: "Немаш пристап до овој разговор." }, 403);
+    const cutoff = new Date(Date.now() - 7 * 86400000).toISOString();
+    this.sql.exec("DELETE FROM chat_messages WHERE conversation_id=? AND created_at < ?", conversationId, cutoff);
+    const messages = this.sql.exec(
+      "SELECT m.id,m.sender_id AS senderId,COALESCE(u.display_name,CASE WHEN m.sender_id='ngad' THEN 'NGAD' ELSE 'Корисник' END) AS senderName,m.body,m.created_at AS createdAt " +^_.+-]*$/.test(requestedType) ? requestedType : "application/octet-stream";
+    const attachmentId = crypto.randomUUID();
+    const now = new Date().toISOString();
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const key = this.chatAttachmentKey(conversationId, attachmentId);
+    await this.ctx.storage.put(key, bytes);
+    try {
+      this.sql.exec(
+        "INSERT INTO chat_messages(id,conversation_id,sender_id,body,created_at,attachment_id,attachment_name,attachment_type,attachment_size) VALUES(?,?,?,?,?,?,?,?,?)",
+        crypto.randomUUID(), conversationId, actor.id, caption, now, attachmentId, fileName, fileType, file.size,
+      );
+      this.sql.exec("UPDATE chat_conversations SET updated_at=? WHERE id=?", now, conversationId);
+    } catch (error) {
+      await this.ctx.storage.delete(key);
+      throw error;
+    }
+    this.broadcastChat(conversationId, { type: "message", conversationId });
+    return json({ ok: true, attachmentId, fileName, fileType, size: file.size, createdAt: now }, 201);
+  }
+
+  async getChatAttachment(actor, conversationId, attachmentId) {
+    if (!this.isChatMember(conversationId, actor.id)) return json({ error: "Немаш пристап до овој разговор." }, 403);
+    const item = this.sql.exec(
+      "SELECT attachment_name AS fileName,attachment_type AS fileType,attachment_size AS size FROM chat_messages WHERE conversation_id=? AND attachment_id=?",
+      conversationId, attachmentId,
+    ).toArray()[0];
+    if (!item) return json({ error: "Прилогот не е пронајден." }, 404);
+    const bytes = await this.ctx.storage.get(this.chatAttachmentKey(conversationId, attachmentId));
+    if (!bytes) return json({ error: "Прилогот е истечен или не е пронајден." }, 404);
+    const safeName = item.fileName.replace(/[\\r\\n"]/g, "_");
+    return new Response(bytes, {
+      headers: {
+        "content-type": item.fileType || "application/octet-stream",
+        "content-length": String(item.size),
+        "content-disposition": "attachment; filename=\"" + safeName + "\"; filename*=UTF-8''" + encodeURIComponent(item.fileName),
+        "cache-control": "private, no-store",
+        "x-content-type-options": "nosniff",
+        "referrer-policy": "no-referrer",
+      },
+    });
+  }
+
+  async listChatMessages(actor, conversationId) {
+    if (!this.isChatMember(conversationId, actor.id)) return json({ error: "Немаш пристап до овој разговор." }, 403);
+    const cutoff = new Date(Date.now() - 7 * 86400000).toISOString();
+    const expired = this.sql.exec("SELECT attachment_id FROM chat_messages WHERE conversation_id=? AND created_at < ?", conversationId, cutoff).toArray();
+    for (const item of expired) {
+      if (item.attachment_id) await this.ctx.storage.delete(this.chatAttachmentKey(conversationId, item.attachment_id));
+    }
+    this.sql.exec("DELETE FROM chat_messages WHERE conversation_id=? AND created_at < ?", conversationId, cutoff);
+    const messages = this.sql.exec(
+      "SELECT m.id,m.sender_id AS senderId,COALESCE(u.display_name,CASE WHEN m.sender_id='ngad' THEN 'NGAD' ELSE 'Корисник' END) AS senderName,m.body,m.created_at AS createdAt," +
+      "m.attachment_id AS attachmentId,m.attachment_name AS attachmentName,m.attachment_type AS attachmentType,m.attachment_size AS attachmentSize " +
       "FROM chat_messages m LEFT JOIN users u ON u.id=m.sender_id WHERE m.conversation_id=? AND m.created_at>=? ORDER BY m.created_at DESC LIMIT 200",
       conversationId, cutoff,
     ).toArray().reverse();
