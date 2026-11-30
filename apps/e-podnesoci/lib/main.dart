@@ -2666,9 +2666,8 @@ class _ChatThreadPageState extends State<ChatThreadPage> with WidgetsBindingObse
                 height: 420,
                 child: Column(
                   children: [
-                    if (canManage)
-                      Align(
-                        alignment: Alignment.centerRight,
+                    Align(
+                      alignment: Alignment.centerRight,
                         child: FilledButton.icon(
                           onPressed: busy ? null : () => addMembers(setDialogState),
                           icon: const Icon(Icons.person_add_alt_1),
@@ -2678,7 +2677,7 @@ class _ChatThreadPageState extends State<ChatThreadPage> with WidgetsBindingObse
                     if (!canManage)
                       const Padding(
                         padding: EdgeInsets.only(bottom: 8),
-                        child: Text('Само креирачот или администраторот може да отстрани членови.'),
+                        child: Text('Можеш да додаваш членови и да ја напуштиш групата. Само креирачот или администраторот може да отстрани друг член.'),
                       ),
                     Expanded(
                       child: members.isEmpty
