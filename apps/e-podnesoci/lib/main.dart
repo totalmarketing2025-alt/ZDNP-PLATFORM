@@ -1475,10 +1475,12 @@ class _VisitsCalendarState extends State<VisitsCalendar> {
         widget.api.visits(from: from, to: to),
         widget.api.visitBookings(from: from, to: to),
       ]);
-      if (mounted) setState(() {
-        visits = results[0];
-        visitBookings = results[1];
-      });
+      if (mounted) {
+        setState(() {
+          visits = results[0];
+          visitBookings = results[1];
+        });
+      }
     } on ApiException catch (e) {
       if (mounted) setState(() => visitsError = e.message);
     } catch (_) {
