@@ -199,6 +199,11 @@ export class EPodnesociStore {
         const action = chatParts[4] || "";
         if (action === "join" && method === "POST") return this.joinChatGroup(actor, conversationId);
         if (action === "leave" && method === "POST") return this.leaveChatGroup(actor, conversationId);
+        if (action === "members" && method === "GET") return this.listChatMembers(actor, conversationId);
+        if (action === "members" && method === "POST") return await this.addChatMembers(request, actor, conversationId);
+        if (action === "members" && chatParts.length === 6 && method === "DELETE") {
+          return this.removeChatMember(actor, conversationId, chatParts[5]);
+        }
         if (action === "messages" && method === "GET") return this.listChatMessages(actor, conversationId);
         if (action === "messages" && method === "POST") return await this.sendChatMessage(request, actor, conversationId);
         if (!action && method === "DELETE") return this.deleteChatGroup(actor, conversationId);
@@ -490,6 +495,82 @@ export class EPodnesociStore {
       const attachment = socket.deserializeAttachment();
       if (attachment?.userId === actor.id) {
         try { socket.send(JSON.stringify({ type: "members", conversationId, action: "left" })); } catch {}
+      }
+    }
+    return json({ ok: true });
+  }
+
+  listChatMembers(actor, conversationId) {
+    const conversation = this.sql.exec(
+      "SELECT id,type,created_by AS createdBy FROM chat_conversations WHERE id=?",
+      conversationId,
+    ).toArray()[0];
+    if (!conversation || conversation.type !== "group") return json({ error: "Групата не постои." }, 404);
+    if (!this.isChatMember(conversationId, actor.id)) return json({ error: "Само член може да ги види членовите на групата." }, 403);
+    const members = this.sql.exec(
+      "SELECT cm.user_id AS id,COALESCE(u.username,CASE WHEN cm.user_id='ngad' THEN 'NGAD' ELSE '' END) AS username," +
+      "COALESCE(u.display_name,CASE WHEN cm.user_id='ngad' THEN 'NGAD' ELSE 'Корисник' END) AS displayName," +
+      "COALESCE(u.role,CASE WHEN cm.user_id='ngad' THEN 'admin' ELSE '' END) AS role,cm.joined_at AS joinedAt " +
+      "FROM chat_members cm LEFT JOIN users u ON u.id=cm.user_id " +
+      "WHERE cm.conversation_id=? ORDER BY cm.joined_at ASC",
+      conversationId,
+    ).toArray();
+    return json({
+      members,
+      canManage: actor.role === "admin" || conversation.createdBy === actor.id,
+    });
+  }
+
+  async addChatMembers(request, actor, conversationId) {
+    const conversation = this.sql.exec(
+      "SELECT id,type FROM chat_conversations WHERE id=?",
+      conversationId,
+    ).toArray()[0];
+    if (!conversation || conversation.type !== "group") return json({ error: "Групата не постои." }, 404);
+    if (!this.isChatMember(conversationId, actor.id)) return json({ error: "Само член може да додава корисници во групата." }, 403);
+    const body = await readJson(request);
+    const input = Array.isArray(body?.userIds) ? body.userIds : [];
+    const userIds = [...new Set(input.map((id) => cleanText(id, 36)).filter(Boolean))];
+    if (userIds.length < 1 || userIds.length > 50) return json({ error: "Избери од 1 до 50 корисници." }, 400);
+    const added = [];
+    const now = new Date().toISOString();
+    for (const userId of userIds) {
+      const user = userId === "ngad"
+        ? { id: "ngad" }
+        : this.sql.exec("SELECT id FROM users WHERE id=? AND enabled=1", userId).toArray()[0];
+      if (!user) return json({ error: "Еден од избраните корисници не постои или е деактивиран." }, 404);
+      if (this.isChatMember(conversationId, userId)) continue;
+      this.sql.exec(
+        "INSERT OR IGNORE INTO chat_members(conversation_id,user_id,joined_at) VALUES(?,?,?)",
+        conversationId, userId, now,
+      );
+      added.push(userId);
+      this.sql.exec("INSERT INTO audit_events(actor_id,action,target_id) VALUES(?,?,?)", actor.id, "chat-group-member-add", userId);
+    }
+    this.sql.exec("UPDATE chat_conversations SET updated_at=? WHERE id=?", now, conversationId);
+    this.broadcastChat(conversationId, { type: "members", conversationId, action: "changed" });
+    return json({ ok: true, addedCount: added.length });
+  }
+
+  removeChatMember(actor, conversationId, targetUserId) {
+    const conversation = this.sql.exec(
+      "SELECT id,type,created_by AS createdBy FROM chat_conversations WHERE id=?",
+      conversationId,
+    ).toArray()[0];
+    if (!conversation || conversation.type !== "group") return json({ error: "Групата не постои." }, 404);
+    if (!this.isChatMember(conversationId, actor.id)) return json({ error: "Немаш пристап до оваа група." }, 403);
+    if (targetUserId === actor.id) return this.leaveChatGroup(actor, conversationId);
+    if (actor.role !== "admin" && conversation.createdBy !== actor.id) {
+      return json({ error: "Само креирачот или администраторот може да отстрани друг член." }, 403);
+    }
+    if (!this.isChatMember(conversationId, targetUserId)) return json({ error: "Корисникот не е член на групата." }, 404);
+    this.sql.exec("DELETE FROM chat_members WHERE conversation_id=? AND user_id=?", conversationId, targetUserId);
+    this.sql.exec("INSERT INTO audit_events(actor_id,action,target_id) VALUES(?,?,?)", actor.id, "chat-group-member-remove", targetUserId);
+    this.broadcastChat(conversationId, { type: "members", conversationId, action: "changed" });
+    for (const socket of this.ctx.getWebSockets("chat")) {
+      const attachment = socket.deserializeAttachment();
+      if (attachment?.userId === targetUserId) {
+        try { socket.send(JSON.stringify({ type: "members", conversationId, action: "removed" })); } catch {}
       }
     }
     return json({ ok: true });
