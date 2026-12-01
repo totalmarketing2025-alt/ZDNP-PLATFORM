@@ -1789,7 +1789,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   onPressed: () => review(item),
                   child: const Text('Разгледај барање')),
             ),
-          if (source && approved)
+          if (source && approved && item['canForward'] == true)
             Align(
               alignment: Alignment.centerRight,
               child: FilledButton.tonalIcon(
