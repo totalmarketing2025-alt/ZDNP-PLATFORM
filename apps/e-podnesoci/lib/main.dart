@@ -1950,6 +1950,72 @@ class _VisitsCalendarState extends State<VisitsCalendar> {
       .where((item) => item['date'] == dateKey(date) && item['groupNumber'] == groupNumber)
       .toList();
 
+  Future<Uint8List> buildVisitRosterPdf(DateTime date, int groupNumber) async {
+    final items = bookingsFor(date, groupNumber)
+      ..sort((a, b) => (a['tableNumber'] as num).compareTo(b['tableNumber'] as num));
+    final regular = await PdfGoogleFonts.notoSansRegular();
+    final bold = await PdfGoogleFonts.notoSansBold();
+    final document = pw.Document();
+    String value(Map<String, dynamic> item, String key) {
+      final text = item[key]?.toString().trim() ?? '';
+      return text.isEmpty ? '—' : text;
+    }
+    document.addPage(pw.MultiPage(
+      pageFormat: PdfPageFormat.a4.landscape,
+      theme: pw.ThemeData.withFont(base: regular, bold: bold),
+      margin: const pw.EdgeInsets.all(24),
+      build: (context) => [
+        pw.Text('СПИСОК ЗА ПОСЕТИ', style: pw.TextStyle(font: bold, fontSize: 18)),
+        pw.SizedBox(height: 5),
+        pw.Text('Датум: ${formatDate(date)}    Група: $groupNumber    Вкупно резервации: ${items.length}', style: const pw.TextStyle(fontSize: 11)),
+        pw.SizedBox(height: 14),
+        pw.Table(
+          border: pw.TableBorder.all(color: PdfColors.grey500, width: 0.6),
+          columnWidths: const {
+            0: pw.FixedColumnWidth(36), 1: pw.FlexColumnWidth(1.5),
+            2: pw.FixedColumnWidth(75), 3: pw.FlexColumnWidth(1.6),
+            4: pw.FlexColumnWidth(1), 5: pw.FlexColumnWidth(0.8), 6: pw.FixedColumnWidth(72),
+          },
+          children: [
+            pw.TableRow(decoration: const pw.BoxDecoration(color: PdfColors.blueGrey100),
+              children: ['Маса', 'Посетител', 'ID број', 'Лице што се посетува', 'Сектор', 'Крило', 'Забелешка']
+                .map((label) => pw.Padding(padding: const pw.EdgeInsets.all(6), child: pw.Text(label, style: pw.TextStyle(font: bold, fontSize: 8)))).toList(),
+            ),
+            ...items.map((item) => pw.TableRow(children: [
+              '${item['tableNumber'] ?? '—'}', value(item, 'bookingName'), value(item, 'bookingIdNumber'),
+              value(item, 'visitedPersonName'), value(item, 'sector'), value(item, 'wing'),
+              item['oneTimeVisit'] == true ? 'Еднократна' : '—',
+            ].map((text) => pw.Padding(padding: const pw.EdgeInsets.all(6), child: pw.Text(text, style: const pw.TextStyle(fontSize: 8)))).toList())),
+          ],
+        ),
+        pw.SizedBox(height: 18),
+        pw.Row(children: [
+          pw.Expanded(child: pw.Column(children: [pw.Divider(), pw.Text('Одговорно лице', style: const pw.TextStyle(fontSize: 9))])),
+          pw.SizedBox(width: 36),
+          pw.Expanded(child: pw.Column(children: [pw.Divider(), pw.Text('Потпис', style: const pw.TextStyle(fontSize: 9))])),
+        ]),
+        pw.SizedBox(height: 10),
+        pw.Align(alignment: pw.Alignment.centerRight, child: pw.Text('е‑Поднесоци · ${formatDate(date)} · Група $groupNumber', style: const pw.TextStyle(fontSize: 8, color: PdfColors.blueGrey700))),
+      ],
+    ));
+    return document.save();
+  }
+
+  Future<void> printVisitRoster(DateTime date, int groupNumber) async {
+    final bytes = await buildVisitRosterPdf(date, groupNumber);
+    await Printing.layoutPdf(name: 'poseti-${dateKey(date)}-grupa-$groupNumber.pdf', onLayout: (_) async => bytes);
+  }
+
+  Future<void> downloadVisitRoster(DateTime date, int groupNumber) async {
+    final bytes = await buildVisitRosterPdf(date, groupNumber);
+    final saved = await file_picker.FilePicker.saveFile(fileName: 'spisok-poseti-${dateKey(date)}-grupa-$groupNumber.pdf',
+      bytes: bytes, mimeType: 'application/pdf', dialogTitle: 'Зачувај список за посети');
+    if (!mounted || saved == null) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('PDF списокот е зачуван.')),
+    );
+  }
+
   Future<void> editBooking({
     required DateTime date,
     required int groupNumber,
@@ -1958,6 +2024,8 @@ class _VisitsCalendarState extends State<VisitsCalendar> {
     final bookingName = TextEditingController(text: item?['bookingName']?.toString() ?? '');
     final bookingIdNumber = TextEditingController(text: item?['bookingIdNumber']?.toString() ?? '');
     final visitedPersonName = TextEditingController(text: item?['visitedPersonName']?.toString() ?? '');
+    final sector = TextEditingController(text: item?['sector']?.toString() ?? '');
+    final wing = TextEditingController(text: item?['wing']?.toString() ?? '');
     var oneTimeVisit = item?['oneTimeVisit'] == true;
     final saved = await showDialog<bool>(
       context: context,
@@ -1980,6 +2048,12 @@ class _VisitsCalendarState extends State<VisitsCalendar> {
                 const SizedBox(height: 10),
                 TextField(controller: visitedPersonName, textCapitalization: TextCapitalization.words,
                   decoration: const InputDecoration(labelText: 'Име и презиме на лицето што ќе го посети', border: OutlineInputBorder())),
+                const SizedBox(height: 10),
+                TextField(controller: sector, textCapitalization: TextCapitalization.words,
+                  decoration: const InputDecoration(labelText: 'Сектор на лицето што се посетува', border: OutlineInputBorder())),
+                const SizedBox(height: 10),
+                TextField(controller: wing, textCapitalization: TextCapitalization.words,
+                  decoration: const InputDecoration(labelText: 'Крило на лицето што се посетува', border: OutlineInputBorder())),
                 CheckboxListTile(contentPadding: EdgeInsets.zero, value: oneTimeVisit,
                   onChanged: (value) => setDialogState(() => oneTimeVisit = value ?? false),
                   title: const Text('Еднократна посета'), controlAffinity: ListTileControlAffinity.leading),
@@ -2006,7 +2080,9 @@ class _VisitsCalendarState extends State<VisitsCalendar> {
                   await widget.api.saveVisitBooking(
                     id: item?['id']?.toString(), date: dateKey(date), groupNumber: groupNumber,
                     bookingName: bookingName.text.trim(), bookingIdNumber: bookingIdNumber.text.trim(),
-                    visitedPersonName: visitedPersonName.text.trim(), oneTimeVisit: oneTimeVisit,
+                    visitedPersonName: visitedPersonName.text.trim(),
+                    sector: sector.text.trim(), wing: wing.text.trim(),
+                    oneTimeVisit: oneTimeVisit,
                   );
                   if (dialogContext.mounted) Navigator.pop(dialogContext, true);
                 } on ApiException catch (e) {
@@ -2022,6 +2098,8 @@ class _VisitsCalendarState extends State<VisitsCalendar> {
     bookingName.dispose();
     bookingIdNumber.dispose();
     visitedPersonName.dispose();
+    sector.dispose();
+    wing.dispose();
     if (saved == true) await refreshVisits();
   }
 
@@ -2041,6 +2119,13 @@ class _VisitsCalendarState extends State<VisitsCalendar> {
           TextButton.icon(onPressed: _isPastDate(date) ? null : () => editBooking(date: date, groupNumber: groupNumber),
             icon: const Icon(Icons.add, size: 18), label: const Text('Закажи посета')),
         ]),
+        if (items.isNotEmpty)
+          Wrap(spacing: 8, runSpacing: 4, children: [
+            OutlinedButton.icon(onPressed: () => downloadVisitRoster(date, groupNumber),
+              icon: const Icon(Icons.download_outlined, size: 18), label: const Text('Преземи список')),
+            OutlinedButton.icon(onPressed: () => printVisitRoster(date, groupNumber),
+              icon: const Icon(Icons.print_outlined, size: 18), label: const Text('Печати список')),
+          ]),
         if (_isPastDate(date))
           const Padding(padding: EdgeInsets.only(bottom: 6), child: Text('Резервација може да се направи за денес или иден датум.', style: TextStyle(color: Color(0xFF637184), fontSize: 12))),
         Wrap(spacing: 6, runSpacing: 4, children: List.generate(12, (index) {
@@ -2053,7 +2138,7 @@ class _VisitsCalendarState extends State<VisitsCalendar> {
           return ActionChip(
             avatar: Icon(occupied ? Icons.event_seat : Icons.event_seat_outlined, size: 16),
             label: Text(occupied ? '$table · $shortName${oneTime ? ' · 1×' : ''}' : '$table · Слободна'),
-            tooltip: occupied ? 'Маса $table · $name · ID ${item['bookingIdNumber']} · Посета кај: ${item['visitedPersonName']}${oneTime ? ' · еднократна' : ''} · Запишано: ${formatLocalTimestamp(item['createdAt'])}' : 'Маса $table е слободна',
+            tooltip: occupied ? 'Маса $table · $name · ID ${item['bookingIdNumber']} · Посета кај: ${item['visitedPersonName']} · Сектор: ${item['sector'] ?? '—'} · Крило: ${item['wing'] ?? '—'}${oneTime ? ' · еднократна' : ''} · Запишано: ${formatLocalTimestamp(item['createdAt'])}' : 'Маса $table е слободна',
             onPressed: _isPastDate(date) ? null : () => editBooking(date: date, groupNumber: groupNumber, item: item),
           );
         })),

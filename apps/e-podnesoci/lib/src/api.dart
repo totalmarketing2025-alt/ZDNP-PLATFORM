@@ -311,6 +311,8 @@ class PortalApi {
     required String bookingName,
     required String bookingIdNumber,
     required String visitedPersonName,
+    required String sector,
+    required String wing,
     required bool oneTimeVisit,
   }) async {
     final body = <String, Object?>{
@@ -319,6 +321,8 @@ class PortalApi {
       'bookingName': bookingName,
       'bookingIdNumber': bookingIdNumber,
       'visitedPersonName': visitedPersonName,
+      'sector': sector,
+      'wing': wing,
       'oneTimeVisit': oneTimeVisit,
     };
     if (id != null) body['id'] = id;
