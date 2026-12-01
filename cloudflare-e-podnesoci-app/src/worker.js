@@ -139,6 +139,7 @@ export class EPodnesociStore {
     const bookingColumns = new Set(this.sql.exec("PRAGMA table_info(visit_bookings)").toArray().map((column) => column.name));
     if (!bookingColumns.has("sector")) this.sql.exec("ALTER TABLE visit_bookings ADD COLUMN sector TEXT NOT NULL DEFAULT ''");
     if (!bookingColumns.has("wing")) this.sql.exec("ALTER TABLE visit_bookings ADD COLUMN wing TEXT NOT NULL DEFAULT ''");
+    this.sql.exec("UPDATE visit_bookings SET wing='Самица' WHERE wing='Самичка'");
 
     const requestColumns = new Set(this.sql.exec("PRAGMA table_info(requests)").toArray().map((column) => column.name));
     const requestColumnMigrations = [
