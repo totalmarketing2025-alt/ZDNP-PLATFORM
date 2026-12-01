@@ -325,11 +325,24 @@ class _DashboardScreenState extends State<DashboardScreen> {
   String? requestSearchError;
   bool promptedPassword = false;
   bool showVisits = false;
+  String selectedRequestStatus = 'all';
 
   String get role => widget.user['role']?.toString() ?? '';
   bool get admin => role == 'admin';
   bool get source => sourceRoles.contains(role);
   bool get receiver => receiverRoles.contains(role);
+
+  List<dynamic> get visibleRequests => selectedRequestStatus == 'all'
+      ? requests
+      : requests.where((raw) {
+          final item = Map<String, dynamic>.from(raw as Map);
+          return item['status']?.toString() == selectedRequestStatus;
+        }).toList();
+
+  int get requestCountForStatus => requests.where((raw) {
+        final item = Map<String, dynamic>.from(raw as Map);
+        return selectedRequestStatus == 'all' || item['status']?.toString() == selectedRequestStatus;
+      }).length;
 
   @override
   void initState() {
@@ -1226,6 +1239,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     child: Text('Молбите и барањата се чуваат 30 дена.'),
                   ),
                   requestSearchPanel(),
+                  if (source) sectorRequestStatusPanel(),
                   if (requestSearchError != null)
                     Padding(
                       padding: const EdgeInsets.only(bottom: 10),
@@ -1234,7 +1248,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                         style: TextStyle(color: Theme.of(context).colorScheme.error),
                       ),
                     ),
-                  if (requests.isEmpty)
+                  if (visibleRequests.isEmpty)
                     Card(
                       child: Padding(
                         padding: const EdgeInsets.all(24),
@@ -1245,11 +1259,13 @@ class _DashboardScreenState extends State<DashboardScreen> {
                                 ? 'Нема барања што чекаат одлука.'
                                 : receiver
                                     ? 'Нема одобрени барања.'
-                                    : 'Сè уште немаш испратено барања.'),
+                                    : source
+                                        ? 'Нема поднесоци од секторот за избраниот статус.'
+                                        : 'Сè уште немаш испратено барања.'),
                       ),
                     )
                   else
-                    ...requests.map((raw) =>
+                    ...visibleRequests.map((raw) =>
                         requestCard(Map<String, dynamic>.from(raw as Map))),
                   const IWorksAttribution(),
                 ],
@@ -1349,7 +1365,11 @@ class _DashboardScreenState extends State<DashboardScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              if (receiver) ...[
+              if (source) ...[
+                Text('Прегледуваш поднесоци од сите корисници во одделението: ${roles[role] ?? role}.',
+                    style: Theme.of(context).textTheme.bodyMedium),
+                const SizedBox(height: 12),
+              ] else if (receiver) ...[
                 Text('Преглед и пребарување на одобрените барања од сите одделенија.',
                     style: Theme.of(context).textTheme.bodyMedium),
                 const SizedBox(height: 12),
@@ -1376,8 +1396,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 ),
                 onChanged: (_) => scheduleRequestSearch(),
               ),
-              const SizedBox(height: 12),
-              DropdownButtonFormField<String>(
+              if (!source) const SizedBox(height: 12),
+              if (!source) DropdownButtonFormField<String>(
                 initialValue: selectedRequestGroup,
                 decoration: const InputDecoration(
                   labelText: 'Потекло на поднесокот',
@@ -1408,13 +1428,52 @@ class _DashboardScreenState extends State<DashboardScreen> {
                         child: CircularProgressIndicator(strokeWidth: 2),
                       ),
                     ),
-                  Text('Пронајдени поднесоци: ${requests.length}'),
+                  Text('Пронајдени поднесоци: ${requestCountForStatus}'),
                 ],
               ),
             ],
           ),
         ),
       );
+
+  Widget sectorRequestStatusPanel() {
+    final counts = <String, int>{
+      'all': requests.length,
+      'pending_director': requests.where((raw) => (raw as Map)['status'] == 'pending_director').length,
+      'approved': requests.where((raw) => (raw as Map)['status'] == 'approved').length,
+      'rejected': requests.where((raw) => (raw as Map)['status'] == 'rejected').length,
+      'forwarded': requests.where((raw) => (raw as Map)['status'] == 'forwarded').length,
+    };
+    const labels = <String, String>{
+      'all': 'Сите',
+      'pending_director': 'Чекаат',
+      'approved': 'Одобрени',
+      'rejected': 'Одбиени',
+      'forwarded': 'Препратени',
+    };
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text('Статус на поднесоци од секторот',
+                style: TextStyle(fontWeight: FontWeight.w700)),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              runSpacing: 4,
+              children: labels.entries.map((entry) => ChoiceChip(
+                label: Text('${entry.value} (${counts[entry.key]})'),
+                selected: selectedRequestStatus == entry.key,
+                onSelected: (_) => setState(() => selectedRequestStatus = entry.key),
+              )).toList(),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 
 
   Future<Uint8List> buildRequestPdf(Map<String, dynamic> item) async {
