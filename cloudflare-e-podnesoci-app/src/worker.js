@@ -103,7 +103,7 @@ export class EPodnesociStore {
       CREATE TABLE IF NOT EXISTS visit_bookings (
         id TEXT PRIMARY KEY, visit_date TEXT NOT NULL, group_number INTEGER NOT NULL,
         table_number INTEGER NOT NULL, booking_name TEXT NOT NULL, booking_id_number TEXT NOT NULL,
-        visited_person_name TEXT NOT NULL, one_time_visit INTEGER NOT NULL DEFAULT 0,
+        visited_person_name TEXT NOT NULL, sector TEXT NOT NULL DEFAULT '', wing TEXT NOT NULL DEFAULT '', one_time_visit INTEGER NOT NULL DEFAULT 0,
         created_by TEXT NOT NULL, created_by_name TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
         UNIQUE(visit_date, group_number, table_number)
       );
@@ -135,6 +135,10 @@ export class EPodnesociStore {
         window_started INTEGER NOT NULL, locked_until INTEGER NOT NULL DEFAULT 0
       );
     `);
+
+    const bookingColumns = new Set(this.sql.exec("PRAGMA table_info(visit_bookings)").toArray().map((column) => column.name));
+    if (!bookingColumns.has("sector")) this.sql.exec("ALTER TABLE visit_bookings ADD COLUMN sector TEXT NOT NULL DEFAULT ''");
+    if (!bookingColumns.has("wing")) this.sql.exec("ALTER TABLE visit_bookings ADD COLUMN wing TEXT NOT NULL DEFAULT ''");
 
     const requestColumns = new Set(this.sql.exec("PRAGMA table_info(requests)").toArray().map((column) => column.name));
     const requestColumnMigrations = [
@@ -852,7 +856,7 @@ export class EPodnesociStore {
       return json({ error: "Избери календарски период до 32 дена." }, 400);
     }
     const bookings = this.sql.exec(
-      "SELECT id,visit_date AS date,group_number AS groupNumber,table_number AS tableNumber,booking_name AS bookingName,booking_id_number AS bookingIdNumber,visited_person_name AS visitedPersonName,one_time_visit AS oneTimeVisit,created_by_name AS createdBy,created_at AS createdAt,updated_at AS updatedAt FROM visit_bookings WHERE visit_date>=? AND visit_date<=? ORDER BY visit_date,group_number,table_number",
+      "SELECT id,visit_date AS date,group_number AS groupNumber,table_number AS tableNumber,booking_name AS bookingName,booking_id_number AS bookingIdNumber,visited_person_name AS visitedPersonName,sector,wing,one_time_visit AS oneTimeVisit,created_by_name AS createdBy,created_at AS createdAt,updated_at AS updatedAt FROM visit_bookings WHERE visit_date>=? AND visit_date<=? ORDER BY visit_date,group_number,table_number",
       from, to,
     ).toArray().map((row) => ({ ...row, oneTimeVisit: !!row.oneTimeVisit }));
     return json({ bookings });
@@ -865,6 +869,8 @@ export class EPodnesociStore {
     const bookingName = cleanText(body?.bookingName, 120);
     const bookingIdNumber = cleanText(body?.bookingIdNumber, 32);
     const visitedPersonName = cleanText(body?.visitedPersonName, 120);
+    const sector = cleanText(body?.sector, 80);
+    const wing = cleanText(body?.wing, 80);
     const oneTimeVisit = body?.oneTimeVisit === true;
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date)
       || !Number.isFinite(Date.parse(date + "T00:00:00Z"))
@@ -879,8 +885,8 @@ export class EPodnesociStore {
         ? "За сабота и недела се дозволени групи 1, 2 и 3."
         : "Од понеделник до петок е дозволена само група 1." }, 400);
     }
-    if (bookingName.length < 3 || !/^\d{1,32}$/.test(bookingIdNumber) || visitedPersonName.length < 2) {
-      return json({ error: "Внеси име на лицето што закажува, неговиот ID-број и име на лицето што ќе го посети." }, 400);
+    if (bookingName.length < 3 || !/^\d{1,32}$/.test(bookingIdNumber) || visitedPersonName.length < 2 || sector.length < 1 || wing.length < 1) {
+      return json({ error: "Внеси име на лицето што закажува, ID-број, лице што се посетува, сектор и крило." }, 400);
     }
 
     const now = new Date().toISOString();
@@ -890,13 +896,13 @@ export class EPodnesociStore {
       const existing = this.sql.exec("SELECT id,visit_date AS date,group_number AS groupNumber,table_number AS tableNumber FROM visit_bookings WHERE id=?", id).toArray()[0];
       if (!existing) return json({ error: "Резервацијата не е пронајдена." }, 404);
       this.sql.exec(
-        "UPDATE visit_bookings SET booking_name=?,booking_id_number=?,visited_person_name=?,one_time_visit=?,created_by=?,created_by_name=?,updated_at=? WHERE id=?",
-        bookingName, bookingIdNumber, visitedPersonName, oneTimeVisit ? 1 : 0, actor.id, actorName, now, id,
+        "UPDATE visit_bookings SET booking_name=?,booking_id_number=?,visited_person_name=?,sector=?,wing=?,one_time_visit=?,created_by=?,created_by_name=?,updated_at=? WHERE id=?",
+        bookingName, bookingIdNumber, visitedPersonName, sector, wing, oneTimeVisit ? 1 : 0, actor.id, actorName, now, id,
       );
       this.sql.exec("INSERT INTO audit_events(actor_id,action,target_id) VALUES(?,?,?)", actor.id, "edit-visit-booking", id);
       this.broadcastVisits({ type: "visits.changed", booking: true, id, date: existing.date, changedAt: now });
       const booking = this.sql.exec(
-        "SELECT id,visit_date AS date,group_number AS groupNumber,table_number AS tableNumber,booking_name AS bookingName,booking_id_number AS bookingIdNumber,visited_person_name AS visitedPersonName,one_time_visit AS oneTimeVisit,created_by_name AS createdBy,created_at AS createdAt,updated_at AS updatedAt FROM visit_bookings WHERE id=?",
+        "SELECT id,visit_date AS date,group_number AS groupNumber,table_number AS tableNumber,booking_name AS bookingName,booking_id_number AS bookingIdNumber,visited_person_name AS visitedPersonName,sector,wing,one_time_visit AS oneTimeVisit,created_by_name AS createdBy,created_at AS createdAt,updated_at AS updatedAt FROM visit_bookings WHERE id=?",
         id,
       ).toArray()[0];
       return json({ booking: { ...booking, oneTimeVisit: !!booking.oneTimeVisit } });
@@ -905,11 +911,11 @@ export class EPodnesociStore {
     for (let tableNumber = 1; tableNumber <= 12; tableNumber += 1) {
       const id = crypto.randomUUID();
       this.sql.exec(
-        "INSERT INTO visit_bookings(id,visit_date,group_number,table_number,booking_name,booking_id_number,visited_person_name,one_time_visit,created_by,created_by_name,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(visit_date,group_number,table_number) DO NOTHING",
-        id, date, groupNumber, tableNumber, bookingName, bookingIdNumber, visitedPersonName, oneTimeVisit ? 1 : 0, actor.id, actorName, now, now,
+        "INSERT INTO visit_bookings(id,visit_date,group_number,table_number,booking_name,booking_id_number,visited_person_name,sector,wing,one_time_visit,created_by,created_by_name,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(visit_date,group_number,table_number) DO NOTHING",
+        id, date, groupNumber, tableNumber, bookingName, bookingIdNumber, visitedPersonName, sector, wing, oneTimeVisit ? 1 : 0, actor.id, actorName, now, now,
       );
       const booking = this.sql.exec(
-        "SELECT id,visit_date AS date,group_number AS groupNumber,table_number AS tableNumber,booking_name AS bookingName,booking_id_number AS bookingIdNumber,visited_person_name AS visitedPersonName,one_time_visit AS oneTimeVisit,created_by_name AS createdBy,created_at AS createdAt,updated_at AS updatedAt FROM visit_bookings WHERE id=?",
+        "SELECT id,visit_date AS date,group_number AS groupNumber,table_number AS tableNumber,booking_name AS bookingName,booking_id_number AS bookingIdNumber,visited_person_name AS visitedPersonName,sector,wing,one_time_visit AS oneTimeVisit,created_by_name AS createdBy,created_at AS createdAt,updated_at AS updatedAt FROM visit_bookings WHERE id=?",
         id,
       ).toArray()[0];
       if (booking) {
