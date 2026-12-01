@@ -454,6 +454,8 @@ test("visit bookings reserve twelve tables per group and support shared edits", 
     bookingName: "Test Visitor",
     bookingIdNumber: "000123456",
     visitedPersonName: "Person Visited",
+    sector: "Sector A",
+    wing: "Wing 2",
     oneTimeVisit: true,
   };
 
@@ -462,6 +464,8 @@ test("visit bookings reserve twelve tables per group and support shared edits", 
   assert.equal(first.status, 201, JSON.stringify(firstBody));
   assert.equal(firstBody.booking.tableNumber, 1);
   assert.equal(firstBody.booking.bookingIdNumber, "000123456");
+  assert.equal(firstBody.booking.sector, "Sector A");
+  assert.equal(firstBody.booking.wing, "Wing 2");
   assert.equal(firstBody.booking.oneTimeVisit, true);
 
   const edited = await send(store, "/api/visit-bookings", {
@@ -501,6 +505,8 @@ test("visit bookings reserve twelve tables per group and support shared edits", 
   const listed = await send(store, "/api/visit-bookings?from=2026-12-05&to=2026-12-06", { cookie });
   const bookings = (await listed.json()).bookings;
   assert.equal(bookings.length, 13);
+  assert.equal(bookings[0].sector, "Sector A");
+  assert.equal(bookings[0].wing, "Wing 2");
 
   const deleted = await send(store, "/api/visit-bookings/" + firstBody.booking.id, { method: "DELETE", cookie, body: {} });
   assert.equal(deleted.status, 200);
