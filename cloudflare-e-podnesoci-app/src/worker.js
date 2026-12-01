@@ -119,6 +119,10 @@ export class EPodnesociStore {
         joined_at TEXT NOT NULL, PRIMARY KEY(conversation_id,user_id)
       );
       CREATE INDEX IF NOT EXISTS chat_members_user ON chat_members(user_id,conversation_id);
+      CREATE TABLE IF NOT EXISTS chat_read_state (
+        conversation_id TEXT NOT NULL, user_id TEXT NOT NULL,
+        last_read_at TEXT NOT NULL, PRIMARY KEY(conversation_id,user_id)
+      );
       CREATE TABLE IF NOT EXISTS chat_messages (
         id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL, sender_id TEXT NOT NULL,
         body TEXT NOT NULL, created_at TEXT NOT NULL,
@@ -232,6 +236,7 @@ export class EPodnesociStore {
         }
         if (action === "messages" && method === "GET") return this.listChatMessages(actor, conversationId);
         if (action === "messages" && method === "POST") return await this.sendChatMessage(request, actor, conversationId);
+        if (action === "read" && method === "POST") return this.markChatRead(actor, conversationId);
         if (action === "attachments" && method === "POST" && chatParts.length === 5) return await this.uploadChatAttachment(request, actor, conversationId);
         if (action === "attachments" && method === "GET" && chatParts.length === 6) return await this.getChatAttachment(actor, conversationId, chatParts[5]);
         if (!action && method === "DELETE") return this.deleteChatGroup(actor, conversationId);
@@ -475,10 +480,12 @@ export class EPodnesociStore {
       "CASE WHEN m.user_id IS NULL THEN 0 ELSE 1 END AS joined," +
       "(SELECT COUNT(*) FROM chat_members cm WHERE cm.conversation_id=c.id) AS memberCount," +
       "CASE WHEN m.user_id IS NOT NULL THEN COALESCE((SELECT body FROM chat_messages msg WHERE msg.conversation_id=c.id AND msg.created_at>=? ORDER BY msg.created_at DESC LIMIT 1),'') ELSE '' END AS lastMessage," +
-      "CASE WHEN m.user_id IS NOT NULL THEN COALESCE((SELECT created_at FROM chat_messages msg WHERE msg.conversation_id=c.id AND msg.created_at>=? ORDER BY msg.created_at DESC LIMIT 1),'') ELSE '' END AS lastMessageAt " +
+      "CASE WHEN m.user_id IS NOT NULL THEN COALESCE((SELECT created_at FROM chat_messages msg WHERE msg.conversation_id=c.id AND msg.created_at>=? ORDER BY msg.created_at DESC LIMIT 1),'') ELSE '' END AS lastMessageAt," +
+      "(SELECT COUNT(*) FROM chat_messages unread WHERE unread.conversation_id=c.id AND unread.sender_id<>? AND unread.created_at>COALESCE(rs.last_read_at,m.joined_at,?) AND unread.created_at>=?) AS unreadCount " +
       "FROM chat_conversations c LEFT JOIN chat_members m ON m.conversation_id=c.id AND m.user_id=? " +
+      "LEFT JOIN chat_read_state rs ON rs.conversation_id=c.id AND rs.user_id=? " +
       "WHERE c.type='group' OR m.user_id IS NOT NULL ORDER BY c.updated_at DESC LIMIT 200",
-      actor.id, actor.id, cutoff, cutoff, actor.id,
+      actor.id, actor.id, cutoff, cutoff, actor.id, cutoff, cutoff, actor.id, actor.id,
     ).toArray();
     return json({ conversations });
   }
@@ -686,6 +693,19 @@ export class EPodnesociStore {
       "content-disposition": "attachment; filename=\"" + safeName + "\"; filename*=UTF-8''" + encodeURIComponent(row.fileName),
       "cache-control": "private, no-store", "x-content-type-options": "nosniff", "referrer-policy": "no-referrer",
     }});
+  }
+
+  markChatRead(actor, conversationId) {
+    if (!this.isChatMember(conversationId, actor.id)) return json({ error: "Немаш пристап до овој разговор." }, 403);
+    const row = this.sql.exec("SELECT MAX(created_at) AS lastReadAt FROM chat_messages WHERE conversation_id=?", conversationId).toArray()[0];
+    const lastReadAt = row?.lastReadAt || new Date().toISOString();
+    this.sql.exec(
+      "INSERT INTO chat_read_state(conversation_id,user_id,last_read_at) VALUES(?,?,?) " +
+      "ON CONFLICT(conversation_id,user_id) DO UPDATE SET last_read_at=MAX(chat_read_state.last_read_at,excluded.last_read_at)",
+      conversationId, actor.id, lastReadAt,
+    );
+    this.broadcastChat(conversationId, { type: "read", conversationId });
+    return json({ ok: true, lastReadAt });
   }
 
   async listChatMessages(actor, conversationId) {
