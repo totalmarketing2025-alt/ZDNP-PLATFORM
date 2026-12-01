@@ -2123,8 +2123,9 @@ class _VisitsCalendarState extends State<VisitsCalendar> {
       if (storedSector != null && !sectorChoices.contains(storedSector)) storedSector,
     ];
     var selectedSector = storedSector;
-    final storedWing = item?['wing']?.toString().trim() ?? '';
-    var selectedWing = wingsFor(selectedSector).contains(storedWing) ? storedWing : null;
+    final rawStoredWing = item?['wing']?.toString().trim() ?? '';
+    final storedWing = rawStoredWing == 'Самичка' ? 'Самица' : rawStoredWing;
+    var selectedWing = institutionWingsFor(selectedSector).contains(storedWing) ? storedWing : null;
     final bookingName = TextEditingController(text: item?['bookingName']?.toString() ?? '');
     final bookingIdNumber = TextEditingController(text: item?['bookingIdNumber']?.toString() ?? '');
     final visitedPersonName = TextEditingController(text: item?['visitedPersonName']?.toString() ?? '');
@@ -2163,11 +2164,11 @@ class _VisitsCalendarState extends State<VisitsCalendar> {
                     selectedWing = null;
                   }),
                 )).toList()),
-                if (selectedSector != null && wingsFor(selectedSector).isNotEmpty) ...[
+                if (selectedSector != null && institutionWingsFor(selectedSector).isNotEmpty) ...[
                   const SizedBox(height: 8),
                   const Text('Крило / одделение', style: TextStyle(fontWeight: FontWeight.w600)),
                   const SizedBox(height: 4),
-                  Wrap(spacing: 6, runSpacing: 4, children: wingsFor(selectedSector).map((wing) => ChoiceChip(
+                  Wrap(spacing: 6, runSpacing: 4, children: institutionWingsFor(selectedSector).map((wing) => ChoiceChip(
                     label: Text(wing),
                     selected: selectedWing == wing,
                     onSelected: (selected) => setDialogState(() {
@@ -2200,7 +2201,7 @@ class _VisitsCalendarState extends State<VisitsCalendar> {
               ),
             TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('Откажи')),
             FilledButton(
-              onPressed: selectedSector == null || (wingsFor(selectedSector).isNotEmpty && selectedWing == null)
+              onPressed: selectedSector == null || (institutionWingsFor(selectedSector).isNotEmpty && selectedWing == null)
                   ? null
                   : () async {
                       try {
@@ -2209,7 +2210,7 @@ class _VisitsCalendarState extends State<VisitsCalendar> {
                           bookingName: bookingName.text.trim(), bookingIdNumber: bookingIdNumber.text.trim(),
                           visitedPersonName: visitedPersonName.text.trim(),
                           sector: selectedSector!,
-                          wing: wingsFor(selectedSector).isEmpty ? 'Без крило' : selectedWing!,
+                          wing: institutionWingsFor(selectedSector).isEmpty ? 'Без крило' : selectedWing!,
                           oneTimeVisit: oneTimeVisit,
                         );
                         if (dialogContext.mounted) Navigator.pop(dialogContext, true);
