@@ -21,6 +21,35 @@ const roles = <String, String>{
   'main_gate': 'Главна капија',
   'visitation': 'Посетувална',
 };
+
+const institutionSectorChoices = <String>[
+  'Зграда (затворено)',
+  'Полуотворено одделение',
+  'Отворено одделение',
+  'Женско одделение',
+];
+
+List<String> institutionWingsFor(String? sector) {
+  if (sector == institutionSectorChoices[0]) {
+    return [
+      ...List.generate(9, (index) => '${index + 1}'),
+      'Хашко крило', 'Изолација', 'Самици', 'Амбуланта / старечко', 'ДН-посети',
+    ];
+  }
+  if (sector == institutionSectorChoices[1]) return ['A1', 'A2', 'B1', 'B2', 'Самица'];
+  return const [];
+}
+
+String? normalizeInstitutionSector(Object? raw) {
+  final value = raw?.toString().trim() ?? '';
+  final lower = value.toLowerCase();
+  if (lower.isEmpty) return null;
+  if (lower.contains('полуотвор') || lower == 'semi_open_unit') return institutionSectorChoices[1];
+  if (lower.contains('жен') || lower == 'female_unit') return institutionSectorChoices[3];
+  if (lower.contains('отвор') || lower == 'open_unit') return institutionSectorChoices[2];
+  if (lower.contains('затвор') || lower.contains('зграда') || lower == 'closed_unit') return institutionSectorChoices[0];
+  return value;
+}
 const sourceRoles = {'closed_unit', 'open_unit', 'semi_open_unit', 'female_unit', 'internal_clinic'};
 const receiverRoles = {'main_gate', 'visitation'};
 
@@ -719,8 +748,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
   Future<void> newRequest() async {
     final applicantName = TextEditingController();
     final applicantId = TextEditingController();
-    final applicantWing = TextEditingController();
     final otherRequestType = TextEditingController();
+    var applicantSector = institutionSectorChoices[0];
+    String? applicantWing;
+    String? applicantLocationError;
     final notes = TextEditingController();
     final form = GlobalKey<FormState>();
     String requestType = 'molba';
@@ -823,18 +854,55 @@ class _DashboardScreenState extends State<DashboardScreen> {
                         ? 'Внеси ID број составен од цифри.'
                         : null,
                   ),
-                  const SizedBox(height: 10),
-                  TextFormField(
-                    controller: applicantWing,
-                    decoration: const InputDecoration(
-                      labelText: 'Крило / одделение каде што престојува',
-                      border: OutlineInputBorder(),
-                    ),
-                    validator: (value) => value == null ||
-                            value.trim().isEmpty
-                        ? 'Внеси крило или одделение.'
-                        : null,
+                  const SizedBox(height: 14),
+                  const Align(
+                    alignment: Alignment.centerLeft,
+                    child: Text('Сектор каде што престојува', style: TextStyle(fontWeight: FontWeight.w600)),
                   ),
+                  const SizedBox(height: 4),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 4,
+                    children: institutionSectorChoices.map((sector) => FilterChip(
+                      label: Text(sector),
+                      selected: applicantSector == sector,
+                      onSelected: (_) => refresh(() {
+                        applicantSector = sector;
+                        applicantWing = null;
+                        applicantLocationError = null;
+                      }),
+                    )).toList(),
+                  ),
+                  if (institutionWingsFor(applicantSector).isNotEmpty) ...[
+                    const SizedBox(height: 8),
+                    const Align(
+                      alignment: Alignment.centerLeft,
+                      child: Text('Крило / одделение', style: TextStyle(fontWeight: FontWeight.w600)),
+                    ),
+                    const SizedBox(height: 4),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 4,
+                      children: institutionWingsFor(applicantSector).map((wing) => ChoiceChip(
+                        label: Text(wing),
+                        selected: applicantWing == wing,
+                        onSelected: (selected) => refresh(() {
+                          applicantWing = selected ? wing : null;
+                          applicantLocationError = null;
+                        }),
+                      )).toList(),
+                    ),
+                  ] else ...[
+                    const SizedBox(height: 6),
+                    const Align(
+                      alignment: Alignment.centerLeft,
+                      child: Text('За овој сектор нема избор на крило.', style: TextStyle(fontSize: 13, color: Color(0xFF637184))),
+                    ),
+                  ],
+                  if (applicantLocationError != null) ...[
+                    const SizedBox(height: 4),
+                    Align(alignment: Alignment.centerLeft, child: Text(applicantLocationError!, style: TextStyle(color: Theme.of(context).colorScheme.error))),
+                  ],
                   const SizedBox(height: 14),
                   Align(
                     alignment: Alignment.centerLeft,
@@ -972,6 +1040,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   ? null
                   : () async {
                       if (!form.currentState!.validate()) return;
+                      if (institutionWingsFor(applicantSector).isNotEmpty && applicantWing == null) {
+                        refresh(() => applicantLocationError = 'Избери сектор и крило / одделение.');
+                        return;
+                      }
                       if (oneTimeVisit &&
                           !noPreviousOneTimeVisit &&
                           lastOneTimeVisit == null) {
@@ -989,7 +1061,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
                           otherRequestType: otherRequestType.text.trim(),
                           applicantName: applicantName.text.trim(),
                           applicantId: applicantId.text.trim(),
-                          applicantWing: applicantWing.text.trim(),
+                          applicantSector: applicantSector,
+                          applicantWing: institutionWingsFor(applicantSector).isEmpty ? 'Без крило' : applicantWing!,
                           rightToRequest: rightToRequest,
                           reportOrSanction: reportOrSanction,
                           activeBan: activeBan,
@@ -1031,7 +1104,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
     );
     applicantName.dispose();
     applicantId.dispose();
-    applicantWing.dispose();
     otherRequestType.dispose();
     notes.dispose();
     if (sent == true) await load();
@@ -1578,6 +1650,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
         pw.Divider(height: 14),
         field('Име и презиме', value('applicantName')),
         field('ID број', value('applicantId')),
+        field('Сектор', value('applicantSector')),
         field('Крило / одделение', value('applicantWing')),
         pw.SizedBox(height: 8),
         pw.Text('СОДРЖИНА НА ПОДНЕСОКОТ',
@@ -1718,7 +1791,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
           ],
           if ((item['applicantName']?.toString() ?? '').isNotEmpty) ...[
             const SizedBox(height: 8),
-            Text('Подносител: ${item['applicantName']} · ID број: ${item['applicantId']} · Крило/одделение: ${item['applicantWing']}'),
+            Text('Подносител: ${item['applicantName']} · ID број: ${item['applicantId']} · Сектор: ${item['applicantSector'] ?? '—'} · Крило/одделение: ${item['applicantWing']}'),
             const SizedBox(height: 6),
             Text('Прашалник: право на барање — ${answerLabel(item['rightToRequest'])}; рапорт/санкција — ${answerLabel(item['reportOrSanction'])}; активна забрана — ${answerLabel(item['activeBan'])}.'),
             if (item['oneTimeVisit'] == true)
@@ -2042,41 +2115,8 @@ class _VisitsCalendarState extends State<VisitsCalendar> {
     required int groupNumber,
     Map<String, dynamic>? item,
   }) async {
-    const sectorChoices = [
-      'Зграда (затворено)',
-      'Полуотворено одделение',
-      'Отворено одделение',
-      'Женско одделение',
-    ];
-    String? normalizeSector(Object? raw) {
-      final value = raw?.toString().trim() ?? '';
-      final lower = value.toLowerCase();
-      if (lower.isEmpty) return null;
-      if (lower.contains('полуотвор') || lower == 'semi_open_unit') return sectorChoices[1];
-      if (lower.contains('жен') || lower == 'female_unit') return sectorChoices[3];
-      if (lower.contains('отвор') || lower == 'open_unit') return sectorChoices[2];
-      if (lower.contains('затвор') || lower.contains('зграда') || lower == 'closed_unit') return sectorChoices[0];
-      return value;
-    }
-
-    List<String> wingsFor(String? sector) {
-      if (sector == sectorChoices[0]) {
-        return [
-          ...List.generate(9, (index) => '${index + 1}'),
-          'Хашко крило',
-          'Изолација',
-          'Самици',
-          'Амбуланта / старечко',
-          'ДН-посети',
-        ];
-      }
-      if (sector == sectorChoices[1]) {
-        return ['A1', 'A2', 'B1', 'B2', 'Самичка'];
-      }
-      return const [];
-    }
-
-    final storedSector = normalizeSector(item?['sector']);
+    final sectorChoices = institutionSectorChoices;
+    final storedSector = normalizeInstitutionSector(item?['sector']);
     final sectorOptions = [
       ...sectorChoices,
       if (storedSector != null && !sectorChoices.contains(storedSector)) storedSector,
