@@ -749,7 +749,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
     final applicantName = TextEditingController();
     final applicantId = TextEditingController();
     final otherRequestType = TextEditingController();
-    var applicantSector = institutionSectorChoices[0];
+    String? applicantSector;
     String? applicantWing;
     String? applicantLocationError;
     final notes = TextEditingController();
@@ -866,8 +866,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     children: institutionSectorChoices.map((sector) => FilterChip(
                       label: Text(sector),
                       selected: applicantSector == sector,
-                      onSelected: (_) => refresh(() {
-                        applicantSector = sector;
+                      onSelected: (selected) => refresh(() {
+                        applicantSector = selected ? sector : null;
                         applicantWing = null;
                         applicantLocationError = null;
                       }),
@@ -1040,7 +1040,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   ? null
                   : () async {
                       if (!form.currentState!.validate()) return;
-                      if (institutionWingsFor(applicantSector).isNotEmpty && applicantWing == null) {
+                      if (applicantSector == null ||
+                          (institutionWingsFor(applicantSector).isNotEmpty && applicantWing == null)) {
                         refresh(() => applicantLocationError = 'Избери сектор и крило / одделение.');
                         return;
                       }
@@ -1061,7 +1062,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                           otherRequestType: otherRequestType.text.trim(),
                           applicantName: applicantName.text.trim(),
                           applicantId: applicantId.text.trim(),
-                          applicantSector: applicantSector,
+                          applicantSector: applicantSector!,
                           applicantWing: institutionWingsFor(applicantSector).isEmpty ? 'Без крило' : applicantWing!,
                           rightToRequest: rightToRequest,
                           reportOrSanction: reportOrSanction,
