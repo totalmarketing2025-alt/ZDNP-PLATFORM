@@ -303,6 +303,10 @@ test("source users submit structured requests and director sees every field", as
   assert.equal(sectorStatusRows.find((request) => request.id === rejectedBody.id)?.status, "rejected");
   assert.equal(sectorStatusRows.find((request) => request.id === peerSubmissionBody.id)?.status, "pending_director",
     "peers can see requests still awaiting approval");
+  assert.equal(sectorStatusRows.find((request) => request.id === submittedBody.id)?.canForward, false,
+    "sector peers can review approved requests without gaining the sender's forwarding control");
+  assert.equal(sectorStatusRows.find((request) => request.id === peerSubmissionBody.id)?.canForward, true,
+    "the original sender keeps forwarding control for their own approved request");
 
   for (const [role, cookie] of [["main_gate", gateCookie], ["visitation", visitationCookie]]) {
     const allApproved = await send(store, "/api/requests", { cookie });
