@@ -341,7 +341,7 @@ class DashboardScreen extends StatefulWidget {
   State<DashboardScreen> createState() => _DashboardScreenState();
 }
 
-class _DashboardScreenState extends State<DashboardScreen> {
+class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingObserver {
   bool loading = true;
   String? error;
   List<dynamic> users = const [];
@@ -354,6 +354,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
   String? requestSearchError;
   bool promptedPassword = false;
   bool showVisits = false;
+  int unreadChatCount = 0;
+  WebSocket? chatNotificationSocket;
+  StreamSubscription<dynamic>? chatNotificationSubscription;
+  Timer? chatNotificationReconnect;
   String selectedRequestStatus = 'all';
 
   String get role => widget.user['role']?.toString() ?? '';
@@ -376,7 +380,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     load();
+    _loadUnreadChats();
+    _connectChatNotifications();
     if (widget.user['mustChangePassword'] == true) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted && !promptedPassword) {
@@ -385,6 +392,53 @@ class _DashboardScreenState extends State<DashboardScreen> {
         }
       });
     }
+  }
+
+  Future<void> _loadUnreadChats() async {
+    try {
+      final items = await widget.api.chatConversations();
+      final total = items.fold<int>(0, (sum, raw) {
+        final item = Map<String, dynamic>.from(raw as Map);
+        return sum + (int.tryParse(item['unreadCount']?.toString() ?? '') ?? 0);
+      });
+      if (mounted && total != unreadChatCount) {
+        setState(() => unreadChatCount = total);
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _connectChatNotifications() async {
+    try {
+      final connected = await widget.api.connectChatLive();
+      if (!mounted) {
+        connected.close();
+        return;
+      }
+      chatNotificationSocket = connected;
+      chatNotificationSubscription = connected.listen((event) {
+        if (event is String && event != 'pong' && mounted) {
+          _loadUnreadChats();
+        }
+      }, onDone: _retryChatNotifications, onError: (_) => _retryChatNotifications());
+    } catch (_) {
+      _retryChatNotifications();
+    }
+  }
+
+  void _retryChatNotifications() {
+    if (!mounted) return;
+    chatNotificationReconnect?.cancel();
+    chatNotificationReconnect = Timer(const Duration(seconds: 5), _connectChatNotifications);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed) return;
+    chatNotificationReconnect?.cancel();
+    chatNotificationSubscription?.cancel();
+    chatNotificationSocket?.close();
+    _loadUnreadChats();
+    _connectChatNotifications();
   }
 
   Future<void> load() async {
@@ -442,7 +496,11 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     requestSearchTimer?.cancel();
+    chatNotificationReconnect?.cancel();
+    chatNotificationSubscription?.cancel();
+    chatNotificationSocket?.close();
     requestSearchController.dispose();
     super.dispose();
   }
@@ -1234,13 +1292,37 @@ class _DashboardScreenState extends State<DashboardScreen> {
               ),
         actions: [
           IconButton(
-            tooltip: 'Внатрешен чат',
+            tooltip: unreadChatCount > 0 ? 'Внатрешен чат · $unreadChatCount непрочитани' : 'Внатрешен чат',
             onPressed: () => Navigator.of(context).push(
               MaterialPageRoute(
                 builder: (_) => InternalChatPage(api: widget.api, userId: widget.user['id']?.toString() ?? ''),
               ),
             ),
-            icon: const Icon(Icons.forum_outlined),
+            icon: Stack(
+              clipBehavior: Clip.none,
+              children: [
+                const Icon(Icons.forum_outlined),
+                if (unreadChatCount > 0)
+                  Positioned(
+                    right: -10,
+                    top: -8,
+                    child: Container(
+                      constraints: const BoxConstraints(minWidth: 18, minHeight: 18),
+                      padding: const EdgeInsets.symmetric(horizontal: 4),
+                      decoration: BoxDecoration(
+                        color: Colors.red.shade700,
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: Theme.of(context).colorScheme.surface, width: 1.5),
+                      ),
+                      alignment: Alignment.center,
+                      child: Text(
+                        unreadChatCount > 99 ? '99+' : unreadChatCount.toString(),
+                        style: const TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.bold),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
           ),
           IconButton(
             tooltip: 'Промени лозинка',
@@ -2715,13 +2797,19 @@ class _InternalChatPageState extends State<InternalChatPage> with WidgetsBinding
   Widget _tile(Map<String, dynamic> item) {
     final group = item['type'] == 'group';
     final joined = item['joined'] == 1 || item['joined'] == true;
+    final unread = int.tryParse(item['unreadCount']?.toString() ?? '') ?? 0;
     final title = item['title']?.toString().isNotEmpty == true ? item['title'].toString() : 'Разговор';
     final id = item['id'].toString();
     return Card(
       margin: const EdgeInsets.only(bottom: 8),
       child: ListTile(
         leading: CircleAvatar(child: Icon(group ? Icons.groups_outlined : Icons.person_outline)),
-        title: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
+        title: Text(
+          title,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: unread > 0 ? const TextStyle(fontWeight: FontWeight.bold) : null,
+        ),
         subtitle: Text(group
             ? '${joined ? 'Група' : 'Отворена група'} · ${item['memberCount']?.toString() ?? '0'} членови'
             : item['lastMessage']?.toString().isNotEmpty == true ? item['lastMessage'].toString() : 'Директен разговор'),
@@ -2748,7 +2836,24 @@ class _InternalChatPageState extends State<InternalChatPage> with WidgetsBinding
                 },
                 child: const Text('Приклучи се'),
               )
-            : const Icon(Icons.chevron_right),
+            : Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (unread > 0)
+                    Container(
+                      constraints: const BoxConstraints(minWidth: 22, minHeight: 22),
+                      padding: const EdgeInsets.symmetric(horizontal: 6),
+                      decoration: BoxDecoration(color: Colors.red.shade700, borderRadius: BorderRadius.circular(12)),
+                      alignment: Alignment.center,
+                      child: Text(
+                        unread > 99 ? '99+' : unread.toString(),
+                        style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold),
+                      ),
+                    ),
+                  const SizedBox(width: 6),
+                  const Icon(Icons.chevron_right),
+                ],
+              ),
         onTap: joined ? () => _open(item) : null,
       ),
     );
@@ -2804,6 +2909,9 @@ class _ChatThreadPageState extends State<ChatThreadPage> with WidgetsBindingObse
           messages = value;
           loading = false;
         });
+        try {
+          await widget.api.markChatRead(id);
+        } catch (_) {}
       }
     } catch (e) {
       if (mounted) {
@@ -2822,7 +2930,7 @@ class _ChatThreadPageState extends State<ChatThreadPage> with WidgetsBindingObse
         if (event is String && event != 'pong') {
           try {
             final data = Map<String, dynamic>.from(jsonDecode(event) as Map);
-            if (data['conversationId'] == id && mounted) _load();
+            if (data['conversationId'] == id && data['type'] != 'read' && mounted) _load();
           } catch (_) {}
         }
       }, onDone: _retry, onError: (_) => _retry());
