@@ -407,6 +407,7 @@ export class EPodnesociStore {
       createdAt: row.created_at, updatedAt: row.updated_at, decidedAt: row.decided_at,
       forwardedAt: row.forwarded_at,
       createdByName: names.get(row.created_by)?.display_name || "Корисник",
+      canForward: sectorUser && row.created_by === actor.id,
       createdByRole: ROLE_LABELS[names.get(row.created_by)?.role] || "",
       createdByRoleCode: names.get(row.created_by)?.role || "",
     }));
