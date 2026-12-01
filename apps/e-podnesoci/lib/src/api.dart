@@ -181,6 +181,10 @@ class PortalApi {
     await post('/api/chat/conversations/$id/leave', const {});
   }
 
+  Future<void> markChatRead(String id) async {
+    await post('/api/chat/conversations/$id/read', const {});
+  }
+
   Future<Map<String, dynamic>> chatMembers(String id) async {
     return await get('/api/chat/conversations/$id/members');
   }
