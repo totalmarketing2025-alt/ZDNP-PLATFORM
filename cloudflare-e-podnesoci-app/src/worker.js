@@ -756,7 +756,6 @@ export class EPodnesociStore {
       || (requestType === "other" && otherRequestType.length < 2)
       || applicantName.length < 3
       || !/^\d{1,32}$/.test(applicantId)
-      || !applicantSector
       || !applicantWing
       || message.length < 10
       || !answers.every(validAnswer)
