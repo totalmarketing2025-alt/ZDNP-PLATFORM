@@ -2042,11 +2042,51 @@ class _VisitsCalendarState extends State<VisitsCalendar> {
     required int groupNumber,
     Map<String, dynamic>? item,
   }) async {
+    const sectorChoices = [
+      'Зграда (затворено)',
+      'Полуотворено одделение',
+      'Отворено одделение',
+      'Женско одделение',
+    ];
+    String? normalizeSector(Object? raw) {
+      final value = raw?.toString().trim() ?? '';
+      final lower = value.toLowerCase();
+      if (lower.isEmpty) return null;
+      if (lower.contains('полуотвор') || lower == 'semi_open_unit') return sectorChoices[1];
+      if (lower.contains('жен') || lower == 'female_unit') return sectorChoices[3];
+      if (lower.contains('отвор') || lower == 'open_unit') return sectorChoices[2];
+      if (lower.contains('затвор') || lower.contains('зграда') || lower == 'closed_unit') return sectorChoices[0];
+      return value;
+    }
+
+    List<String> wingsFor(String? sector) {
+      if (sector == sectorChoices[0]) {
+        return [
+          ...List.generate(9, (index) => '${index + 1}'),
+          'Хашко крило',
+          'Изолација',
+          'Самици',
+          'Амбуланта / старечко',
+          'ДН-посети',
+        ];
+      }
+      if (sector == sectorChoices[1]) {
+        return ['A1', 'A2', 'B1', 'B2', 'Самичка'];
+      }
+      return const [];
+    }
+
+    final storedSector = normalizeSector(item?['sector']);
+    final sectorOptions = [
+      ...sectorChoices,
+      if (storedSector != null && !sectorChoices.contains(storedSector)) storedSector,
+    ];
+    var selectedSector = storedSector;
+    final storedWing = item?['wing']?.toString().trim() ?? '';
+    var selectedWing = wingsFor(selectedSector).contains(storedWing) ? storedWing : null;
     final bookingName = TextEditingController(text: item?['bookingName']?.toString() ?? '');
     final bookingIdNumber = TextEditingController(text: item?['bookingIdNumber']?.toString() ?? '');
     final visitedPersonName = TextEditingController(text: item?['visitedPersonName']?.toString() ?? '');
-    final sector = TextEditingController(text: item?['sector']?.toString() ?? '');
-    final wing = TextEditingController(text: item?['wing']?.toString() ?? '');
     var oneTimeVisit = item?['oneTimeVisit'] == true;
     final saved = await showDialog<bool>(
       context: context,
@@ -2056,10 +2096,10 @@ class _VisitsCalendarState extends State<VisitsCalendar> {
           content: SizedBox(
             width: 440,
             child: SingleChildScrollView(
-              child: Column(mainAxisSize: MainAxisSize.min, children: [
+              child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Align(alignment: Alignment.centerLeft, child: Text('${formatDate(date)} · Група $groupNumber')),
                 const SizedBox(height: 8),
-                const Align(alignment: Alignment.centerLeft, child: Text('Системот автоматски ја резервира првата слободна од 12-те маси.')),
+                const Text('Системот автоматски ја резервира првата слободна од 12-те маси.'),
                 const SizedBox(height: 12),
                 TextField(controller: bookingName, textCapitalization: TextCapitalization.words,
                   decoration: const InputDecoration(labelText: 'Име и презиме на лицето што закажува', border: OutlineInputBorder())),
@@ -2069,12 +2109,35 @@ class _VisitsCalendarState extends State<VisitsCalendar> {
                 const SizedBox(height: 10),
                 TextField(controller: visitedPersonName, textCapitalization: TextCapitalization.words,
                   decoration: const InputDecoration(labelText: 'Име и презиме на лицето што ќе го посети', border: OutlineInputBorder())),
-                const SizedBox(height: 10),
-                TextField(controller: sector, textCapitalization: TextCapitalization.words,
-                  decoration: const InputDecoration(labelText: 'Сектор на лицето што се посетува', border: OutlineInputBorder())),
-                const SizedBox(height: 10),
-                TextField(controller: wing, textCapitalization: TextCapitalization.words,
-                  decoration: const InputDecoration(labelText: 'Крило на лицето што се посетува', border: OutlineInputBorder())),
+                const SizedBox(height: 14),
+                const Text('Сектор на лицето што се посетува', style: TextStyle(fontWeight: FontWeight.w600)),
+                const SizedBox(height: 4),
+                const Text('Притисни повторно на избраниот сектор за да го избришеш.', style: TextStyle(fontSize: 12, color: Color(0xFF637184))),
+                const SizedBox(height: 4),
+                Wrap(spacing: 6, runSpacing: 4, children: sectorOptions.map((sector) => FilterChip(
+                  label: Text(sector),
+                  selected: selectedSector == sector,
+                  onSelected: (selected) => setDialogState(() {
+                    selectedSector = selected ? sector : null;
+                    selectedWing = null;
+                  }),
+                )).toList()),
+                if (selectedSector != null && wingsFor(selectedSector).isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  const Text('Крило / одделение', style: TextStyle(fontWeight: FontWeight.w600)),
+                  const SizedBox(height: 4),
+                  Wrap(spacing: 6, runSpacing: 4, children: wingsFor(selectedSector).map((wing) => ChoiceChip(
+                    label: Text(wing),
+                    selected: selectedWing == wing,
+                    onSelected: (selected) => setDialogState(() {
+                      selectedWing = selected ? wing : null;
+                    }),
+                  )).toList()),
+                ] else if (selectedSector != null) ...[
+                  const SizedBox(height: 8),
+                  const Text('За овој сектор нема избор на крило.', style: TextStyle(fontSize: 13, color: Color(0xFF637184))),
+                ],
+                const SizedBox(height: 8),
                 CheckboxListTile(contentPadding: EdgeInsets.zero, value: oneTimeVisit,
                   onChanged: (value) => setDialogState(() => oneTimeVisit = value ?? false),
                   title: const Text('Еднократна посета'), controlAffinity: ListTileControlAffinity.leading),
@@ -2096,20 +2159,23 @@ class _VisitsCalendarState extends State<VisitsCalendar> {
               ),
             TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('Откажи')),
             FilledButton(
-              onPressed: () async {
-                try {
-                  await widget.api.saveVisitBooking(
-                    id: item?['id']?.toString(), date: dateKey(date), groupNumber: groupNumber,
-                    bookingName: bookingName.text.trim(), bookingIdNumber: bookingIdNumber.text.trim(),
-                    visitedPersonName: visitedPersonName.text.trim(),
-                    sector: sector.text.trim(), wing: wing.text.trim(),
-                    oneTimeVisit: oneTimeVisit,
-                  );
-                  if (dialogContext.mounted) Navigator.pop(dialogContext, true);
-                } on ApiException catch (e) {
-                  if (dialogContext.mounted) ScaffoldMessenger.of(dialogContext).showSnackBar(SnackBar(content: Text(e.message)));
-                }
-              },
+              onPressed: selectedSector == null || (wingsFor(selectedSector).isNotEmpty && selectedWing == null)
+                  ? null
+                  : () async {
+                      try {
+                        await widget.api.saveVisitBooking(
+                          id: item?['id']?.toString(), date: dateKey(date), groupNumber: groupNumber,
+                          bookingName: bookingName.text.trim(), bookingIdNumber: bookingIdNumber.text.trim(),
+                          visitedPersonName: visitedPersonName.text.trim(),
+                          sector: selectedSector!,
+                          wing: wingsFor(selectedSector).isEmpty ? 'Без крило' : selectedWing!,
+                          oneTimeVisit: oneTimeVisit,
+                        );
+                        if (dialogContext.mounted) Navigator.pop(dialogContext, true);
+                      } on ApiException catch (e) {
+                        if (dialogContext.mounted) ScaffoldMessenger.of(dialogContext).showSnackBar(SnackBar(content: Text(e.message)));
+                      }
+                    },
               child: const Text('Зачувај резервација'),
             ),
           ],
@@ -2119,8 +2185,6 @@ class _VisitsCalendarState extends State<VisitsCalendar> {
     bookingName.dispose();
     bookingIdNumber.dispose();
     visitedPersonName.dispose();
-    sector.dispose();
-    wing.dispose();
     if (saved == true) await refreshVisits();
   }
 
