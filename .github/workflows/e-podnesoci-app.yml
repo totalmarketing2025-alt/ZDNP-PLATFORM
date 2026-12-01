@@ -44,7 +44,7 @@ jobs:
       - run: flutter analyze
       - name: Build release APK
         run: flutter build apk --release --dart-define=ZDNP_API_BASE_URL=https://zdnp-e-podnesoci-app-api.totalmarketing2025.workers.dev
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: zdnp-e-podnesoci-android-standalone
           path: apps/e-podnesoci/build/app/outputs/flutter-apk/app-release.apk
@@ -68,7 +68,7 @@ jobs:
       - run: flutter analyze
       - name: Build Windows release
         run: flutter build windows --release --dart-define=ZDNP_API_BASE_URL=https://zdnp-e-podnesoci-app-api.totalmarketing2025.workers.dev
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: zdnp-e-podnesoci-windows-standalone
           path: apps/e-podnesoci/build/windows/x64/runner/Release/**
