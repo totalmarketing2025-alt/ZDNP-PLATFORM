@@ -1965,7 +1965,13 @@ class _VisitsCalendarState extends State<VisitsCalendar> {
       items.where((item) => visitRosterSector(item).toLowerCase() == sector.toLowerCase()).length;
 
   String visitRosterFilePart(String value) =>
-      value.toLowerCase().replaceAll(RegExp(r'[^a-z0-9\u0400-\u04FF]+'), '-').replaceAll(RegExp(r'^-+|-+
+      value.toLowerCase().replaceAll(RegExp(r'[^a-z0-9\u0400-\u04FF]+'), '-');
+
+  Future<Uint8List> buildVisitRosterPdf(DateTime date, int groupNumber, {String? sectorFilter}) async {
+    final items = bookingsFor(date, groupNumber)
+      .where((item) => sectorFilter == null || visitRosterSector(item).toLowerCase() == sectorFilter.toLowerCase())
+      .toList()
+      ..sort((a, b) => (a['tableNumber'] as num).compareTo(b['tableNumber'] as num));
     final regular = await PdfGoogleFonts.notoSansRegular();
     final bold = await PdfGoogleFonts.notoSansBold();
     final document = pw.Document();
