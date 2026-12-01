@@ -481,7 +481,7 @@ export class EPodnesociStore {
       "(SELECT COUNT(*) FROM chat_members cm WHERE cm.conversation_id=c.id) AS memberCount," +
       "CASE WHEN m.user_id IS NOT NULL THEN COALESCE((SELECT body FROM chat_messages msg WHERE msg.conversation_id=c.id AND msg.created_at>=? ORDER BY msg.created_at DESC LIMIT 1),'') ELSE '' END AS lastMessage," +
       "CASE WHEN m.user_id IS NOT NULL THEN COALESCE((SELECT created_at FROM chat_messages msg WHERE msg.conversation_id=c.id AND msg.created_at>=? ORDER BY msg.created_at DESC LIMIT 1),'') ELSE '' END AS lastMessageAt," +
-      "(SELECT COUNT(*) FROM chat_messages unread WHERE unread.conversation_id=c.id AND unread.sender_id<>? AND unread.created_at>COALESCE(rs.last_read_at,m.joined_at,?) AND unread.created_at>=?) AS unreadCount " +
+      "CASE WHEN m.user_id IS NULL THEN 0 ELSE (SELECT COUNT(*) FROM chat_messages unread WHERE unread.conversation_id=c.id AND unread.sender_id<>? AND unread.created_at>COALESCE(rs.last_read_at,m.joined_at,?) AND unread.created_at>=?) END AS unreadCount " +
       "FROM chat_conversations c LEFT JOIN chat_members m ON m.conversation_id=c.id AND m.user_id=? " +
       "LEFT JOIN chat_read_state rs ON rs.conversation_id=c.id AND rs.user_id=? " +
       "WHERE c.type='group' OR m.user_id IS NOT NULL ORDER BY c.updated_at DESC LIMIT 200",
