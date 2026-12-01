@@ -1428,7 +1428,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                         child: CircularProgressIndicator(strokeWidth: 2),
                       ),
                     ),
-                  Text('Пронајдени поднесоци: ${requestCountForStatus}'),
+                  Text('Пронајдени поднесоци: $requestCountForStatus'),
                 ],
               ),
             ],
