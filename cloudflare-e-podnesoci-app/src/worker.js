@@ -146,6 +146,7 @@ export class EPodnesociStore {
       ["other_request_type", "TEXT NOT NULL DEFAULT ''"],
       ["applicant_name", "TEXT NOT NULL DEFAULT ''"],
       ["applicant_id", "TEXT NOT NULL DEFAULT ''"],
+      ["applicant_sector", "TEXT NOT NULL DEFAULT ''"],
       ["applicant_wing", "TEXT NOT NULL DEFAULT ''"],
       ["right_to_request", "TEXT NOT NULL DEFAULT 'unknown'"],
       ["report_or_sanction", "TEXT NOT NULL DEFAULT 'unknown'"],
@@ -403,7 +404,7 @@ export class EPodnesociStore {
       id: row.id, requestNumber: row.request_number, title: row.title, body: row.body,
       status: row.status, directorNote: row.director_note, recipientRoles: JSON.parse(row.recipient_roles || "[]"),
       requestType: row.request_type, otherRequestType: row.other_request_type,
-      applicantName: row.applicant_name, applicantId: row.applicant_id, applicantWing: row.applicant_wing,
+      applicantName: row.applicant_name, applicantId: row.applicant_id, applicantSector: row.applicant_sector, applicantWing: row.applicant_wing,
       rightToRequest: row.right_to_request, reportOrSanction: row.report_or_sanction, activeBan: row.active_ban,
       oneTimeVisit: !!row.one_time_visit, noPreviousOneTimeVisit: !!row.no_previous_one_time_visit,
       lastOneTimeVisit: row.last_one_time_visit,
@@ -419,7 +420,7 @@ export class EPodnesociStore {
       if (sourceRole !== "all" && item.createdByRoleCode !== sourceRole) return false;
       if (!search) return true;
       const searchable = [item.applicantId, item.applicantName, item.createdByName,
-        item.applicantWing, item.createdByRole, item.title].join(" ").toLocaleLowerCase();
+        item.applicantSector, item.applicantWing, item.createdByRole, item.title].join(" ").toLocaleLowerCase();
       return searchable.includes(search);
     });
     return json({ requests: filtered });
@@ -738,6 +739,7 @@ export class EPodnesociStore {
     const otherRequestType = cleanText(body?.otherRequestType, 120);
     const applicantName = cleanText(body?.applicantName, 120);
     const applicantId = cleanText(body?.applicantId, 32);
+    const applicantSector = cleanText(body?.applicantSector, 80);
     const applicantWing = cleanText(body?.applicantWing, 120);
     const message = cleanText(body?.body, 6000);
     const answers = [body?.rightToRequest, body?.reportOrSanction, body?.activeBan];
@@ -754,6 +756,7 @@ export class EPodnesociStore {
       || (requestType === "other" && otherRequestType.length < 2)
       || applicantName.length < 3
       || !/^\d{1,32}$/.test(applicantId)
+      || !applicantSector
       || !applicantWing
       || message.length < 10
       || !answers.every(validAnswer)
@@ -777,9 +780,9 @@ export class EPodnesociStore {
     const now = new Date().toISOString();
     const requestNumber = "EP-" + now.slice(0, 4) + "-" + randomHex(4).toUpperCase();
     this.sql.exec(
-      "INSERT INTO requests(id,request_number,created_by,title,body,status,created_at,updated_at,request_type,other_request_type,applicant_name,applicant_id,applicant_wing,right_to_request,report_or_sanction,active_ban,one_time_visit,no_previous_one_time_visit,last_one_time_visit,offline_id,offline_created_at) VALUES(?,?,?,?,?,'pending_director',?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+      "INSERT INTO requests(id,request_number,created_by,title,body,status,created_at,updated_at,request_type,other_request_type,applicant_name,applicant_id,applicant_sector,applicant_wing,right_to_request,report_or_sanction,active_ban,one_time_visit,no_previous_one_time_visit,last_one_time_visit,offline_id,offline_created_at) VALUES(?,?,?,?,?,'pending_director',?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
       id, requestNumber, actor.id, title, message, now, now, requestType, otherRequestType,
-      applicantName, applicantId, applicantWing, body.rightToRequest, body.reportOrSanction,
+      applicantName, applicantId, applicantSector, applicantWing, body.rightToRequest, body.reportOrSanction,
       body.activeBan, oneTimeVisit ? 1 : 0, noPreviousOneTimeVisit ? 1 : 0,
       oneTimeVisit && !noPreviousOneTimeVisit ? lastOneTimeVisit : null,
       offlineId || null, offlineCreatedAt || null,
