@@ -2568,15 +2568,19 @@ class _ChatThreadPageState extends State<ChatThreadPage> with WidgetsBindingObse
       final file = files.single;
       final bytes = await file.readAsBytes();
       if (bytes.length > 10 * 1024 * 1024) {
-        if (mounted) ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Дозволени се прилози до 10 MB.')),
-        );
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Дозволени се прилози до 10 MB.')),
+          );
+        }
         return;
       }
       if (bytes.isEmpty) {
-        if (mounted) ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Не може да се прочита избраната датотека.')),
-        );
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Не може да се прочита избраната датотека.')),
+          );
+        }
         return;
       }
       if (mounted) {
@@ -2586,9 +2590,11 @@ class _ChatThreadPageState extends State<ChatThreadPage> with WidgetsBindingObse
         });
       }
     } catch (_) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Избирањето на прилогот не успеа.')),
-      );
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Избирањето на прилогот не успеа.')),
+        );
+      }
     }
   }
 
@@ -2600,9 +2606,11 @@ class _ChatThreadPageState extends State<ChatThreadPage> with WidgetsBindingObse
       final bytes = await widget.api.chatAttachment(id, attachmentId);
       await file_picker.FilePicker.saveFile(fileName: fileName, bytes: bytes);
     } catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(e is ApiException ? e.message : 'Преземањето на прилогот не успеа.')),
-      );
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(e is ApiException ? e.message : 'Преземањето на прилогот не успеа.')),
+        );
+      }
     }
   }
 
@@ -2633,7 +2641,7 @@ class _ChatThreadPageState extends State<ChatThreadPage> with WidgetsBindingObse
                             child: Image.memory(snapshot.data!, width: 260, height: 180, fit: BoxFit.cover),
                           ),
                           const SizedBox(height: 6),
-                          Text(name + ' · ' + (size / (1024 * 1024)).toStringAsFixed(2) + ' MB',
+                          Text('$name · ${(size / (1024 * 1024)).toStringAsFixed(2)} MB',
                               maxLines: 1, overflow: TextOverflow.ellipsis),
                         ])
                       : SizedBox(
@@ -2650,7 +2658,7 @@ class _ChatThreadPageState extends State<ChatThreadPage> with WidgetsBindingObse
                   contentPadding: EdgeInsets.zero,
                   leading: const Icon(Icons.attach_file),
                   title: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis),
-                  subtitle: Text((size / (1024 * 1024)).toStringAsFixed(2) + ' MB · Притисни за преземање'),
+                  subtitle: Text('${(size / (1024 * 1024)).toStringAsFixed(2)} MB · Притисни за преземање'),
                   trailing: const Icon(Icons.download_outlined),
                 ),
         ),
