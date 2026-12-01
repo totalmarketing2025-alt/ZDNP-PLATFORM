@@ -106,7 +106,7 @@ jobs:
         env:
           EPODNESOCI_API_URL: ${{ needs.deploy-api.outputs.api_url }}
         run: flutter build apk --release --dart-define=ZDNP_API_BASE_URL=$EPODNESOCI_API_URL
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: zdnp-e-podnesoci-android-standalone
           path: apps/e-podnesoci/build/app/outputs/flutter-apk/app-release.apk
@@ -133,7 +133,7 @@ jobs:
         env:
           EPODNESOCI_API_URL: ${{ needs.deploy-api.outputs.api_url }}
         run: flutter build windows --release --dart-define=ZDNP_API_BASE_URL=$env:EPODNESOCI_API_URL
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: zdnp-e-podnesoci-windows-standalone
           path: apps/e-podnesoci/build/windows/x64/runner/Release/**
@@ -160,7 +160,7 @@ jobs:
         env:
           EPODNESOCI_API_URL: ${{ needs.deploy-api.outputs.api_url }}
         run: flutter build apk --release --dart-define=ZDNP_API_BASE_URL=$EPODNESOCI_API_URL
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: zdnp-offline-client-android
           path: apps/zdnp-offline-client/mobile/build/app/outputs/flutter-apk/app-release.apk
@@ -187,7 +187,7 @@ jobs:
           $config.Save((Join-Path (Get-Location) "App.config"))
       - name: Build Windows 7 compatible client
         run: msbuild ZdnpOfflineClient.csproj /m /p:Configuration=Release /p:Platform=AnyCPU /p:TargetFrameworkVersion=v4.8
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: zdnp-offline-client-windows
           path: apps/zdnp-offline-client/windows/bin/Release/**

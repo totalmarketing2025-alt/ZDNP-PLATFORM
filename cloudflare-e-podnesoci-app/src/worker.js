@@ -87,6 +87,7 @@ export class EPodnesociStore {
         created_at TEXT NOT NULL, updated_at TEXT NOT NULL, decided_at TEXT, forwarded_at TEXT
       );
       CREATE INDEX IF NOT EXISTS requests_created_by ON requests(created_by, created_at);
+      CREATE INDEX IF NOT EXISTS users_by_role ON users(role, id);
       CREATE INDEX IF NOT EXISTS requests_status ON requests(status, created_at);
       CREATE INDEX IF NOT EXISTS requests_by_created_at ON requests(created_at);
       CREATE TABLE IF NOT EXISTS visits (
@@ -369,7 +370,8 @@ export class EPodnesociStore {
       return json({ error: "Одделението за пребарување не е валидно." }, 400);
     }
     const searching = !!search || sourceRole !== "all";
-    const limit = searching ? "" : " LIMIT 200";
+    const sectorUser = SOURCE_ROLES.has(actor.role);
+    const limit = searching || sectorUser ? "" : " LIMIT 200";
     let rows;
     if (actor.role === "admin") {
       rows = this.sql.exec("SELECT * FROM requests ORDER BY created_at DESC" + limit).toArray();
@@ -379,6 +381,13 @@ export class EPodnesociStore {
       // Main gate and visitation need the full list of director-approved requests
       // to do their work, whether or not a sender has forwarded a copy to them.
       rows = this.sql.exec("SELECT * FROM requests WHERE status IN ('approved','forwarded') ORDER BY COALESCE(forwarded_at,decided_at,created_at) DESC" + limit).toArray();
+    } else if (sectorUser) {
+      // Share the full sector inbox across accounts while enforcing scope from the
+      // authenticated user's role rather than the caller-supplied filter.
+      rows = this.sql.exec(
+        "SELECT r.* FROM requests r JOIN users u ON u.id=r.created_by WHERE u.role=? ORDER BY r.created_at DESC" + limit,
+        actor.role,
+      ).toArray();
     } else {
       rows = this.sql.exec("SELECT * FROM requests WHERE created_by=? ORDER BY created_at DESC" + limit, actor.id).toArray();
     }
@@ -398,6 +407,7 @@ export class EPodnesociStore {
       createdAt: row.created_at, updatedAt: row.updated_at, decidedAt: row.decided_at,
       forwardedAt: row.forwarded_at,
       createdByName: names.get(row.created_by)?.display_name || "Корисник",
+      canForward: sectorUser && row.created_by === actor.id,
       createdByRole: ROLE_LABELS[names.get(row.created_by)?.role] || "",
       createdByRoleCode: names.get(row.created_by)?.role || "",
     }));

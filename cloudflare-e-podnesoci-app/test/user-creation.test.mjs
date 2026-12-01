@@ -145,6 +145,18 @@ test("source users submit structured requests and director sees every field", as
   const staffCookie =
       "sid=" + /(?:^|;\s*)sid=([a-f0-9]{64})(?:;|$)/i.exec(staffLogin.headers.get("set-cookie") || "")?.[1];
 
+  const peerCreated = await send(store, "/api/users", {
+    method: "POST", cookie: adminCookie,
+    body: { displayName: "Second Caseworker", username: "caseworker.two", role: "closed_unit", password: "simulation-user-password-peer" },
+  });
+  assert.equal(peerCreated.status, 201, await peerCreated.text());
+  const peerLogin = await send(store, "/api/login", {
+    method: "POST",
+    body: { username: "caseworker.two", password: "simulation-user-password-peer" },
+  });
+  assert.equal(peerLogin.status, 200, await peerLogin.text());
+  const peerCookie = "sid=" + /(?:^|;\\s*)sid=([a-f0-9]{64})(?:;|$)/i.exec(peerLogin.headers.get("set-cookie") || "")?.[1];
+
   const directorCreated = await send(store, "/api/users", {
     method: "POST",
     cookie: adminCookie,
@@ -215,6 +227,23 @@ test("source users submit structured requests and director sees every field", as
   });
   const rejectedBody = await rejectedSubmit.json();
   assert.equal(rejectedSubmit.status, 201, JSON.stringify(rejectedBody));
+  const peerSubmission = await send(store, "/api/requests", {
+    method: "POST", cookie: peerCookie,
+    body: { ...payload, applicantName: "Second Applicant", applicantId: "007777" },
+  });
+  const peerSubmissionBody = await peerSubmission.json();
+  assert.equal(peerSubmission.status, 201, JSON.stringify(peerSubmissionBody));
+
+  const sectorView = await send(store, "/api/requests", { cookie: peerCookie });
+  const sectorRequests = (await sectorView.json()).requests;
+  assert.deepEqual(new Set(sectorRequests.map((request) => request.id)),
+    new Set([submittedBody.id, rejectedBody.id, peerSubmissionBody.id]),
+    "all accounts in a sector see every sector submission");
+  assert.ok(sectorRequests.every((request) => request.createdByRoleCode === "closed_unit"));
+  const forgedSectorView = await send(store, "/api/requests?sourceRole=open_unit", { cookie: peerCookie });
+  assert.equal((await forgedSectorView.json()).requests.length, 0,
+    "a source account cannot read another sector by changing the filter");
+
   for (const [role, cookie] of [["main_gate", gateCookie], ["visitation", visitationCookie]]) {
     const pending = await send(store, "/api/requests", { cookie });
     assert.equal(pending.status, 200);
@@ -267,6 +296,17 @@ test("source users submit structured requests and director sees every field", as
     body: { decision: "reject", note: "Одбиено" },
   });
   assert.equal(rejected.status, 200, await rejected.text());
+
+  const statusResponse = await send(store, "/api/requests", { cookie: peerCookie });
+  const sectorStatusRows = (await statusResponse.json()).requests;
+  assert.equal(sectorStatusRows.find((request) => request.id === submittedBody.id)?.status, "approved");
+  assert.equal(sectorStatusRows.find((request) => request.id === rejectedBody.id)?.status, "rejected");
+  assert.equal(sectorStatusRows.find((request) => request.id === peerSubmissionBody.id)?.status, "pending_director",
+    "peers can see requests still awaiting approval");
+  assert.equal(sectorStatusRows.find((request) => request.id === submittedBody.id)?.canForward, false,
+    "sector peers can review approved requests without gaining the sender's forwarding control");
+  assert.equal(sectorStatusRows.find((request) => request.id === peerSubmissionBody.id)?.canForward, true,
+    "the original sender keeps forwarding control for their own approved request");
 
   for (const [role, cookie] of [["main_gate", gateCookie], ["visitation", visitationCookie]]) {
     const allApproved = await send(store, "/api/requests", { cookie });
