@@ -128,7 +128,7 @@ jobs:
           flutter-version: "3.50.1"
           cache: true
       - name: Generate Windows platform files
-        run: flutter create --project-name zdnp_e_podnesoci --platforms=windows .
+        run: flutter create --project-name zdnp_e_podnesoci --platforms=windows,android .
       - run: flutter pub get
       - name: Generate branded launcher icons
         run: dart run flutter_launcher_icons
