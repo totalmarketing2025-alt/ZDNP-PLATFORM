@@ -101,6 +101,8 @@ jobs:
               raise SystemExit("INTERNET permission missing from main manifest")
           PY
       - run: flutter pub get
+      - name: Generate branded launcher icons
+        run: dart run flutter_launcher_icons
       - run: flutter analyze --no-fatal-infos
       - name: Build release APK for isolated app API
         env:
@@ -128,6 +130,8 @@ jobs:
       - name: Generate Windows platform files
         run: flutter create --project-name zdnp_e_podnesoci --platforms=windows .
       - run: flutter pub get
+      - name: Generate branded launcher icons
+        run: dart run flutter_launcher_icons
       - run: flutter analyze --no-fatal-infos
       - name: Build Windows release for isolated app API
         env:
