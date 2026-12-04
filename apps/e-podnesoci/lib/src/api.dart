@@ -61,6 +61,11 @@ class PortalApi {
 
   Future<Map<String, dynamic>> me() => get('/api/me');
 
+  Future<Map<String, dynamic>> systemMode() => get('/api/system/mode');
+
+  Future<Map<String, dynamic>> setLanVisualMode(bool enabled) =>
+      post('/api/system/mode', {'lanEnabled': enabled});
+
   Future<List<dynamic>> users() async {
     final result = await get('/api/users');
     return result['users'] as List<dynamic>? ?? const [];
