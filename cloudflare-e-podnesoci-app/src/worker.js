@@ -134,6 +134,10 @@ export class EPodnesociStore {
         id INTEGER PRIMARY KEY AUTOINCREMENT, actor_id TEXT NOT NULL,
         action TEXT NOT NULL, target_id TEXT, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
       );
+      CREATE TABLE IF NOT EXISTS system_settings (
+        setting_key TEXT PRIMARY KEY, setting_value TEXT NOT NULL,
+        updated_by TEXT NOT NULL, updated_at TEXT NOT NULL
+      );
       CREATE TABLE IF NOT EXISTS login_attempts (
         fingerprint TEXT PRIMARY KEY, attempts INTEGER NOT NULL,
         window_started INTEGER NOT NULL, locked_until INTEGER NOT NULL DEFAULT 0
@@ -206,6 +210,34 @@ export class EPodnesociStore {
         }
       }
 
+      if (path === "/api/system/mode" && method === "GET") {
+        const setting = this.sql.exec(
+          "SELECT setting_value,updated_at FROM system_settings WHERE setting_key=?",
+          "lan_visual_mode",
+        ).toArray()[0];
+        return json({
+          lanEnabled: setting?.setting_value === "enabled",
+          updatedAt: setting?.updated_at || null,
+        });
+      }
+      if (path === "/api/system/mode" && method === "POST") {
+        if (actor.role !== "admin") return json({ error: "forbidden" }, 403);
+        const body = await readJson(request);
+        if (typeof body?.lanEnabled !== "boolean") {
+          return json({ error: "Избери дали визуелната LAN ознака е вклучена." }, 400);
+        }
+        const updatedAt = new Date().toISOString();
+        const settingValue = body.lanEnabled ? "enabled" : "disabled";
+        this.sql.exec(
+          "INSERT INTO system_settings(setting_key,setting_value,updated_by,updated_at) VALUES(?,?,?,?) ON CONFLICT(setting_key) DO UPDATE SET setting_value=excluded.setting_value,updated_by=excluded.updated_by,updated_at=excluded.updated_at",
+          "lan_visual_mode", settingValue, actor.id, updatedAt,
+        );
+        this.sql.exec(
+          "INSERT INTO audit_events(actor_id,action,target_id) VALUES(?,?,?)",
+          actor.id, body.lanEnabled ? "lan-visual-mode-enabled" : "lan-visual-mode-disabled", "lan_visual_mode",
+        );
+        return json({ ok: true, lanEnabled: body.lanEnabled, updatedAt });
+      }
       if (path === "/api/me" && method === "GET") return json({ id: actor.id, username: actor.username, displayName: actor.display_name, role: actor.role, roleLabel: ROLE_LABELS[actor.role], mustChangePassword: !!actor.must_change_password, centralAdmin: actor.role === "admin" });
       if (path === "/api/change-password" && method === "POST") return await this.changePassword(request, actor);
 
