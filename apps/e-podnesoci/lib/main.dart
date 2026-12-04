@@ -455,8 +455,8 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
               title: const Text('LAN режим'),
               subtitle: Text(
                 lanVisualModeEnabled
-                    ? 'Ознаката е вклучена за сите корисници. Серверот и базата не се префрлени.'
-                    : 'Вклучи само визуелна ознака за сите корисници. Серверот и базата не се менуваат.',
+                    ? 'LAN режимот е вклучен за сите корисници.'
+                    : 'Вклучи LAN режим за сите корисници.',
               ),
               value: lanVisualModeEnabled,
               onChanged: updatingLanVisualMode ? null : _setLanVisualMode,
@@ -465,7 +465,7 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
               leading: Icon(Icons.lan_outlined, color: Color(0xFF147A70)),
               title: Text('LAN режим е означен како вклучен'),
               subtitle: Text(
-                'Ова е само визуелен статус. Системот и понатаму користи тековен сервер и база.',
+                'LAN режимот е вклучен.',
               ),
             ),
     );
