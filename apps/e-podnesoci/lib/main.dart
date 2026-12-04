@@ -358,6 +358,10 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
   WebSocket? chatNotificationSocket;
   StreamSubscription<dynamic>? chatNotificationSubscription;
   Timer? chatNotificationReconnect;
+  Timer? lanVisualModeRefresh;
+  bool lanVisualModeEnabled = false;
+  bool updatingLanVisualMode = false;
+  bool refreshingLanVisualMode = false;
   String selectedRequestStatus = 'all';
 
   String get role => widget.user['role']?.toString() ?? '';
@@ -384,6 +388,11 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
     load();
     _loadUnreadChats();
     _connectChatNotifications();
+    _refreshLanVisualMode();
+    lanVisualModeRefresh = Timer.periodic(
+      const Duration(seconds: 20),
+      (_) => _refreshLanVisualMode(),
+    );
     if (widget.user['mustChangePassword'] == true) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted && !promptedPassword) {
@@ -392,6 +401,74 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
         }
       });
     }
+  }
+
+  Future<void> _refreshLanVisualMode() async {
+    if (refreshingLanVisualMode) return;
+    refreshingLanVisualMode = true;
+    try {
+      final mode = await widget.api.systemMode();
+      if (mounted) {
+        final enabled = mode['lanEnabled'] == true;
+        if (enabled != lanVisualModeEnabled) {
+          setState(() => lanVisualModeEnabled = enabled);
+        }
+      }
+    } catch (_) {
+      // Keep the last known visual status while temporarily offline.
+    } finally {
+      refreshingLanVisualMode = false;
+    }
+  }
+
+  Future<void> _setLanVisualMode(bool enabled) async {
+    if (updatingLanVisualMode) return;
+    setState(() => updatingLanVisualMode = true);
+    try {
+      final mode = await widget.api.setLanVisualMode(enabled);
+      if (mounted) {
+        setState(() => lanVisualModeEnabled = mode['lanEnabled'] == true);
+      }
+    } on ApiException catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(e.message)));
+      }
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Не можам да ја зачувам LAN ознаката.')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => updatingLanVisualMode = false);
+    }
+  }
+
+  Widget lanVisualModeCard() {
+    if (!admin && !lanVisualModeEnabled) return const SizedBox.shrink();
+    return Card(
+      color: const Color(0xFFE7F3F1),
+      child: admin
+          ? SwitchListTile(
+              secondary: const Icon(Icons.lan_outlined, color: Color(0xFF147A70)),
+              title: const Text('LAN режим'),
+              subtitle: Text(
+                lanVisualModeEnabled
+                    ? 'Ознаката е вклучена за сите корисници. Серверот и базата не се префрлени.'
+                    : 'Вклучи само визуелна ознака за сите корисници. Серверот и базата не се менуваат.',
+              ),
+              value: lanVisualModeEnabled,
+              onChanged: updatingLanVisualMode ? null : _setLanVisualMode,
+            )
+          : const ListTile(
+              leading: Icon(Icons.lan_outlined, color: Color(0xFF147A70)),
+              title: Text('LAN режим е означен како вклучен'),
+              subtitle: Text(
+                'Ова е само визуелен статус. Системот и понатаму користи тековен сервер и база.',
+              ),
+            ),
+    );
   }
 
   Future<void> _loadUnreadChats() async {
@@ -438,6 +515,7 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
     chatNotificationSubscription?.cancel();
     chatNotificationSocket?.close();
     _loadUnreadChats();
+    _refreshLanVisualMode();
     _connectChatNotifications();
   }
 
@@ -501,6 +579,7 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
     chatNotificationReconnect?.cancel();
     chatNotificationSubscription?.cancel();
     chatNotificationSocket?.close();
+    lanVisualModeRefresh?.cancel();
     requestSearchController.dispose();
     super.dispose();
   }
@@ -1362,6 +1441,7 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
                   ),
                 ),
                 const SizedBox(height: 12),
+                lanVisualModeCard(),
                 visitsTile(),
                 const SizedBox(height: 12),
                 if (admin || source)
@@ -1455,6 +1535,7 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
           child: ListView(
             padding: const EdgeInsets.all(20),
             children: [
+              lanVisualModeCard(),
               VisitsCalendar(api: widget.api),
               const IWorksAttribution(),
             ],
