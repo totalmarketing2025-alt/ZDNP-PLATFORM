@@ -7,6 +7,21 @@
 <meta content="#082d4b" name="theme-color"/>
 <meta content="Независна граѓанска платформа „Нов почеток“ – Скопје. Човекови права, достоинство, поддршка и ресоцијализација." name="description"/>
 <title>Нов почеток – Секој заслужува втора шанса!</title>
+<meta property="og:type" content="website"/>
+<meta property="og:site_name" content="Нов почеток – Скопје"/>
+<meta property="og:title" content="Нов почеток – Скопје"/>
+<meta property="og:description" content="Човекови права • Поддршка • Ресоцијализација"/>
+<meta property="og:url" content="https://zdnp.org/"/>
+<meta property="og:image" content="https://zdnp.org/assets/news-share.png"/>
+<meta property="og:image:secure_url" content="https://zdnp.org/assets/news-share.png"/>
+<meta property="og:image:type" content="image/png"/>
+<meta property="og:image:width" content="1200"/>
+<meta property="og:image:height" content="630"/>
+<meta property="og:locale" content="mk_MK"/>
+<meta name="twitter:card" content="summary_large_image"/>
+<meta name="twitter:title" content="Нов почеток – Скопје"/>
+<meta name="twitter:description" content="Човекови права • Поддршка • Ресоцијализација"/>
+<meta name="twitter:image" content="https://zdnp.org/assets/news-share.png"/>
 <link href="assets/logo.svg" rel="icon" type="image/svg+xml"/>
 <style>
     :root{--navy:#082d4b;--navy2:#0d4268;--blue:#1b5c83;--gold:#e5a326;--ink:#203347;--muted:#607285;--paper:#f5f8fb;--white:#fff;--line:#dce5ed;--shadow:0 18px 48px rgba(8,45,75,.12)}
@@ -152,6 +167,10 @@
 .news-card-copy h3{margin:0 0 12px;color:var(--navy);font-size:clamp(1.25rem,2.3vw,1.65rem);line-height:1.3}
 .news-card-copy p{margin:0;color:var(--muted)}
 @media(max-width:600px){.news-card{grid-template-columns:1fr}.news-card-side{flex-direction:row;align-items:center;padding:16px 20px}}
+.news-share-button{display:inline-flex;align-items:center;gap:9px;margin-top:22px;padding:11px 17px;border:0;border-radius:12px;background:var(--navy);color:#fff;font:700 .95rem system-ui,sans-serif;cursor:pointer;transition:background .18s,transform .18s}
+.news-share-button:hover{background:var(--navy2);transform:translateY(-1px)}
+.news-share-button:focus-visible{outline:3px solid var(--gold);outline-offset:3px}
+.news-share-status{display:inline-block;margin:11px 0 0 12px;color:var(--muted);font-size:.85rem}
 </style>
 <style>.language-switch{display:flex;gap:5px;flex-shrink:0;border:1px solid #dce5ed;border-radius:999px;padding:4px;background:#f5f8fb}.language-switch button{border:0;border-radius:999px;padding:7px 11px;font-weight:800;cursor:pointer;color:#082d4b;background:transparent}.language-switch button[aria-pressed="true"]{background:#082d4b;color:white}@media(max-width:700px){.nav{flex-wrap:wrap}.language-switch{margin-left:auto}.brand{min-width:0}.brand strong{font-size:.9rem}}</style>
 <style>
@@ -291,9 +310,9 @@ nav a:focus-visible,.language-switch button:focus-visible,.menu-toggle:focus-vis
 <section class="news-section" id="vesti" aria-labelledby="news-title">
 <div class="container">
 <div class="section-head"><div class="section-kicker" data-i18n="214">Актуелности</div><h2 id="news-title" data-i18n="215">Вести и новости</h2><p data-i18n="216">Новости и известувања од граѓанската платформа „Нов почеток“ – Скопје.</p></div>
-<article class="news-card">
+<article class="news-card" id="news-membership-update">
 <div class="news-card-side"><span class="news-category" data-i18n="217">Членство</span><time class="news-date" datetime="2026-12-06">06.12.2026</time></div>
-<div class="news-card-copy"><h3 data-i18n="218">Членството на платформата достигна 1.741 членови</h3><p data-i18n="219">Со последното ажурирање, вкупното членство достигна 1.741. Во Северниот регион се додадени 493 нови членови.</p></div>
+<div class="news-card-copy"><h3 data-i18n="218">Членството на платформата достигна 1.741 членови</h3><p data-i18n="219">Со последното ажурирање, вкупното членство достигна 1.741. Во Северниот регион се додадени 493 нови членови.</p><button class="news-share-button" type="button" data-news-share><span aria-hidden="true">↗</span><span data-i18n="220">Сподели ја веста</span></button><span class="news-share-status" data-news-share-status role="status" aria-live="polite"></span></div>
 </article>
 </div>
 </section>
@@ -485,6 +504,7 @@ i18nTexts["216"]=["Новости и известувања од граѓанс�
 i18nTexts["217"]=["Членство","Anëtarësia"];
 i18nTexts["218"]=["Членството на платформата достигна 1.741 членови","Anëtarësia e platformës arriti në 1.741 anëtarë"];
 i18nTexts["219"]=["Со последното ажурирање, вкупното членство достигна 1.741. Во Северниот регион се додадени 493 нови членови.","Me përditësimin e fundit, numri i përgjithshëm i anëtarëve arriti në 1.741. Në rajonin verior u shtuan 493 anëtarë të rinj."];
+i18nTexts["220"]=["Сподели ја веста","Shpërndaje lajmin"];
 window.criteriaSq = ["Marrja e përgjegjësisë", "Sjellja dhe respektimi i rregullave", "Pjesëmarrja në programe risocializimi", "Arsimi dhe zhvillimi personal", "Zanati dhe aftësimi profesional", "Shprehitë e punës dhe përgjegjësia", "Komunikimi dhe zgjidhja e konflikteve", "Stabiliteti personal dhe shprehitë e shëndetshme", "Përgjegjësia ndaj familjes dhe shoqërisë", "Plani për jetën pas lirimit"];
 window.messagesSq = ["Nevojitet mbështetje e shtuar dhe plan individual.", "Përparim fillestar ose i pjesshëm.", "Përparim i mirë sipas kritereve ilustruese.", "Shkallë e lartë përparimi.", "Shkallë shumë e lartë përparimi sipas modelit ilustrues."];
 window.currentLang='mk';
@@ -615,6 +635,36 @@ setLanguage(preferred);
   const selected=root.querySelector('.membership-region[aria-pressed="true"]');if(selected)selectRegion(selected.dataset.region);
  };
  window.zdnpMembershipLanguage(window.currentLang);
+})();
+</script>
+<script id="zdnp-news-share">
+(function(){
+ const copyStatus={mk:"Текстот е копиран. Залепи го во Facebook за да објавиш.",sq:"Teksti u kopjua. Ngjite në Facebook për ta publikuar."};
+ document.querySelectorAll("[data-news-share]").forEach(button=>{
+  button.addEventListener("click",async()=>{
+   const article=button.closest(".news-card");
+   const title=article.querySelector(".news-card-copy h3").textContent.trim();
+   const summary=article.querySelector(".news-card-copy p").textContent.trim();
+   const url=window.location.origin+window.location.pathname+"#"+article.id;
+   const payload={title,text:summary,url};
+   const status=article.querySelector("[data-news-share-status]");
+   if(typeof navigator.share==="function"){
+    try{await navigator.share(payload);status.textContent="";}
+    catch(error){if(error.name!=="AbortError")await copyForFacebook(title,summary,url,status);}
+   }else{
+    await copyForFacebook(title,summary,url,status);
+   }
+  });
+ });
+ async function copyForFacebook(title,summary,url,status){
+  const lang=window.currentLang==="sq"?"sq":"mk";
+  try{
+   await navigator.clipboard.writeText(title+"\n"+summary+"\n"+url);
+   status.textContent=copyStatus[lang];
+  }catch(error){
+   status.textContent=lang==="sq"?"Kopjo titullin, tekstin dhe lidhjen e kësaj lajmi, pastaj ngjiti në Facebook.":"Копирај го насловот, текстот и линкот на веста, па залепи ги во Facebook.";
+  }
+ }
 })();
 </script>
 </body>
