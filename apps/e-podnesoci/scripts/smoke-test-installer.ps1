@@ -1,5 +1,5 @@
 param(
-  [string]$InstallerPattern = "build/installer/ZDNP-ePodnesoci-Setup-*-x64.exe"
+  [string]$InstallerPattern = "build/installer/ZDNP-ePodnesoci-Setup-x64.exe"
 )
 
 $ErrorActionPreference = "Stop"
