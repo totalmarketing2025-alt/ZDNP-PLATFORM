@@ -63,7 +63,7 @@ jobs:
           flutter-version: '3.50.1'
           cache: true
       - name: Generate Windows platform files
-        run: flutter create --project-name zdnp_e_podnesoci --platforms=windows .
+        run: flutter create --project-name zdnp_e_podnesoci --platforms=windows,android .
       - name: Configure branded Windows runner
         shell: pwsh
         run: ./scripts/configure-windows-runner.ps1
