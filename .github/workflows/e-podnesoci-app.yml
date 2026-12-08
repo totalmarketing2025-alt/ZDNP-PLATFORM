@@ -64,12 +64,12 @@ jobs:
           cache: true
       - name: Generate Windows platform files
         run: flutter create --project-name zdnp_e_podnesoci --platforms=windows .
-      - name: Generate branded launcher icon
-        run: dart run flutter_launcher_icons
       - name: Configure branded Windows runner
         shell: pwsh
         run: ./scripts/configure-windows-runner.ps1
       - run: flutter pub get
+      - name: Generate branded launcher icon
+        run: dart run flutter_launcher_icons
       - run: flutter analyze --no-fatal-infos
       - name: Build Windows release
         run: flutter build windows --release
