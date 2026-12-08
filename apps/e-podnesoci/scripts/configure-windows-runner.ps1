@@ -7,7 +7,7 @@ $titlePattern = 'window\.Create\(L"[^"]+"'
 if ([regex]::Matches($content, $titlePattern).Count -ne 1) {
   throw "Could not identify exactly one generated Flutter window title."
 }
-$content = [regex]::Replace($content, $titlePattern, 'window.Create(L"e-PODNESOCI - Idrizovo")', 1)
+$content = [regex]::Replace($content, $titlePattern, 'window.Create(L"e-PODNESOCI - Idrizovo"', 1)
 $sizePattern = 'Win32Window::Size size\(1280,\s*720\);'
 if ([regex]::Matches($content, $sizePattern).Count -ne 1) {
   throw "Could not identify the default Flutter window size."
