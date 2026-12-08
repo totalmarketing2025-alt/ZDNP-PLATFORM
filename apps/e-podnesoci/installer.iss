@@ -1,4 +1,3 @@
-﻿#pragma codepage 65001
 #ifndef AppVersion
 #define AppVersion "0.1.0+4"
 #endif
@@ -19,7 +18,7 @@ PrivilegesRequired=admin
 ArchitecturesAllowed=x64
 ArchitecturesInstallIn64BitMode=x64
 OutputDir=build\installer
-OutputBaseFilename=ZDNP-ePodnesoci-Setup-{#AppVersion}-x64
+OutputBaseFilename=ZDNP-ePodnesoci-Setup-x64
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
