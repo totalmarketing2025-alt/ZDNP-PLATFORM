@@ -612,7 +612,7 @@ function setLanguage(lang){
   if(total&&Number(total.textContent.split('/')[0])===0){document.getElementById('scoreMeaning').textContent=window.currentLang==='sq'?'Zgjidhni vlerat për të parë shembullin.':'Изберете вредности за да го видите примерот.';}
   else if(typeof updateScore==='function')updateScore();
   document.title=window.currentLang==='sq'?'Fillim i Ri – Shkup | Të drejtat e njeriut dhe risocializimi':'Нов почеток – Скопје | Човекови права и ресоцијализација';
-  document.querySelector('meta[name="description"]').content=window.currentLang==='sq'?'Platformë e pavarur qytetare Fillim i Ri – Shkup. Të drejtat e njeriut, mbështetje dhe risocializim.':'Независна граѓанска платформа „Нов почеток“ – Скопје. Човекови права, достоинство, поддршка и ресоцијализација.';
+  document.querySelector('meta[name="description"]').content=window.currentLang==='sq'?'Platforma qytetare Fillim i Ri – Shkup (ZDNP): të drejtat e njeriut, të drejtat e personave të dënuar, risocializimi, riintegrimi dhe mbështetja e familjeve.':'Граѓанска платформа „Нов почеток – Скопје“ (ЗДНП) за човекови права, права на осудени лица, ресоцијализација, реинтеграција и поддршка на семејствата.';
   try{localStorage.setItem('zdnp-lang',window.currentLang)}catch(e){}
 }
 document.querySelectorAll('[data-lang]').forEach(b=>b.addEventListener('click',()=>setLanguage(b.dataset.lang)));
