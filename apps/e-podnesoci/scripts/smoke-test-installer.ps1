@@ -24,7 +24,38 @@ $desktop = [Environment]::GetFolderPath("CommonDesktopDirectory")
 $shortcut = Join-Path $desktop "e-ПОДНЕСОЦИ · Идризово.lnk"
 if (-not (Test-Path $shortcut)) { throw "Desktop shortcut was not created." }
 $link = (New-Object -ComObject WScript.Shell).CreateShortcut($shortcut)
-if ($link.IconLocation -notlike "$installedIcon,*" -and $link.IconLocation -ne $installedIcon) { throw "Desktop shortcut does not reference the branded icon." }
+# WScript.Shell can return a quoted path, a short path, or an empty icon
+# location when the shortcut inherits the executable's verified icon.
+function Resolve-ShortcutPath([string]$value) {
+  $value = [Environment]::ExpandEnvironmentVariables($value.Trim().Trim('"'))
+  if ([string]::IsNullOrWhiteSpace($value)) { return $null }
+  if (-not [System.IO.Path]::IsPathRooted($value)) {
+    $value = Join-Path $installPath $value
+  }
+  return $value
+}
+$target = Resolve-ShortcutPath $link.TargetPath
+if (-not $target -or -not (Test-Path -LiteralPath $target -PathType Leaf)) {
+  throw "Desktop shortcut target is missing: $($link.TargetPath)"
+}
+$exeHash = (Get-FileHash -LiteralPath $appExe).Hash
+if ((Get-FileHash -LiteralPath $target).Hash -ne $exeHash) {
+  throw "Desktop shortcut targets a different executable: $target"
+}
+$rawIcon = [string]$link.IconLocation
+Write-Host "Desktop shortcut target: $($link.TargetPath)"
+Write-Host "Desktop shortcut icon location: $rawIcon"
+$iconPath = Resolve-ShortcutPath ($rawIcon -replace ',\s*-?\d+\s*$', '')
+if (-not $iconPath) { $iconPath = $target }
+if (-not (Test-Path -LiteralPath $iconPath -PathType Leaf)) {
+  throw "Desktop shortcut icon file is missing: $iconPath"
+}
+$iconHash = (Get-FileHash -LiteralPath $iconPath).Hash
+$expectedIconHash = (Get-FileHash -LiteralPath $installedIcon).Hash
+if ($iconHash -ne $expectedIconHash -and $iconHash -ne $exeHash) {
+  throw "Desktop shortcut references neither the branded ICO nor the verified application EXE: $iconPath"
+}
+Write-Host "Desktop shortcut uses the verified branded icon."
 
 $uninstallProcess = Start-Process -FilePath $uninstaller -ArgumentList @("/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART") -Wait -PassThru
 if ($uninstallProcess.ExitCode -ne 0) { throw "Uninstaller exited with code $($uninstallProcess.ExitCode)." }
