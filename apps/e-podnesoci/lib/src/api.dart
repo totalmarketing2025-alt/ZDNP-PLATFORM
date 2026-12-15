@@ -138,6 +138,9 @@ class PortalApi {
     });
   }
 
+  Future<Map<String, dynamic>> importOfflineRequest(Map<String, dynamic> record) =>
+      post('/api/requests', record);
+
   Future<void> decideRequest({
     required String id,
     required String decision,

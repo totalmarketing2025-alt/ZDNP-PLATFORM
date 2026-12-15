@@ -10,6 +10,7 @@ import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
 import 'package:material_ui/material_ui.dart';
 import 'src/api.dart';
+import 'src/offline_import_page.dart';
 
 const roles = <String, String>{
   'director': 'Директор',
@@ -1453,6 +1454,21 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
                       label: Text(admin ? 'Додади корисник' : 'Ново барање'),
                     ),
                   ),
+                if (source)
+                  Card(child: ListTile(
+                    leading: const Icon(Icons.upload_file),
+                    title: const Text('Увоз на OFFLINE поднесоци'),
+                    subtitle: const Text('Увоз и историја на шифрирани .zdnp датотеки'),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: () async {
+                      await Navigator.of(context).push(MaterialPageRoute(builder: (_) => OfflineImportPage(
+                        api: widget.api,
+                        locations: {for (final sector in institutionSectorChoices)
+                          sector: institutionWingsFor(sector).isEmpty ? ['Без крило'] : institutionWingsFor(sector)},
+                      )));
+                      if (mounted) await load();
+                    },
+                  )),
                 if (loading)
                   const Padding(
                     padding: EdgeInsets.all(36),
