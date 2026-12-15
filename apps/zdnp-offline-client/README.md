@@ -29,3 +29,7 @@ Run `ZdnpOfflineClient.exe`. The **Offline request** tab saves an encrypted file
 The default API is `https://zdnp-e-podnesoci-app-api.totalmarketing2025.workers.dev`. To build against a different API, pass `ZDNP_API_BASE_URL` as a Dart define for Android; set `ZDNP_API_BASE_URL` in `App.config` for Windows. The server must include the offline-upload idempotency update before publishing the app; repeated imports of the same file then do not create duplicate requests.
 
 The client is designed for Android and Windows desktop. Windows 7 support applies only to the .NET Framework Windows client, not the existing Flutter desktop application.
+
+## Sector/wing compatibility
+
+New offline requests use the same sector and wing choices as the main e-PODNESOCI application. Older encrypted `.zdnp` files remain readable; if their location is missing or not canonical, the upload client asks for the correct sector and wing before submission. The original file and its offline ID remain unchanged. Import uses the offline client, not the main app. Android release builds explicitly grant and verify INTERNET permission for the upload step.

@@ -12,6 +12,43 @@ const apiBase = String.fromEnvironment('ZDNP_API_BASE_URL',
   defaultValue: 'https://zdnp-e-podnesoci-app-api.totalmarketing2025.workers.dev');
 const sourceRoles = {'closed_unit', 'open_unit', 'semi_open_unit', 'female_unit', 'internal_clinic'};
 
+const institutionSectors = <String, List<String>>{
+  'Зграда (затворено)': ['1','2','3','4','5','6','7','8','9','Хашко крило','Изолација','Самици','Амбуланта / старечко','ДН-посети'],
+  'Полуотворено одделение': ['A1','A2','B1','B2','Самица'],
+  'Отворено одделение': ['Без крило'],
+  'Женско одделение': ['Без крило'],
+};
+bool validLocation(Object? sector, Object? wing) =>
+    sector is String && wing is String && (institutionSectors[sector]?.contains(wing) ?? false);
+
+Future<bool> completeLegacyLocation(BuildContext context, Map<String, dynamic> record) async {
+  if (validLocation(record['applicantSector'], record['applicantWing'])) return true;
+  String? sector, wing;
+  final oldWing = record['applicantWing']?.toString() ?? '';
+  final result = await showDialog<bool>(context: context, builder: (context) => StatefulBuilder(
+    builder: (context, update) => AlertDialog(
+      title: const Text('Усогласи сектор и крило'),
+      content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
+        Text('Стара ознака: $oldWing. Избери точна локација за овој поднесок.'),
+        DropdownButton<String>(isExpanded: true, value: sector, hint: const Text('Сектор'),
+          items: institutionSectors.keys.map((s) => DropdownMenuItem(value: s, child: Text(s))).toList(),
+          onChanged: (s) => update(() { sector = s; final choices = institutionSectors[s] ?? []; wing = choices.length == 1 ? choices.first : null; })),
+        DropdownButton<String>(isExpanded: true, value: wing, hint: const Text('Крило'),
+          items: (institutionSectors[sector] ?? []).map((s) => DropdownMenuItem(value: s, child: Text(s))).toList(),
+          onChanged: (s) => update(() => wing = s)),
+      ])),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Прескокни')),
+        FilledButton(onPressed: validLocation(sector, wing) ? () => Navigator.pop(context, true) : null, child: const Text('Потврди')),
+      ],
+    ),
+  ));
+  if (result != true) return false;
+  record['applicantSector'] = sector;
+  record['applicantWing'] = wing;
+  return true;
+}
+
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
   runApp(const OfflineApp());
@@ -36,13 +73,15 @@ class HomePage extends StatefulWidget {
 class _HomePageState extends State<HomePage> {
   final form = GlobalKey<FormState>();
   final name = TextEditingController(), id = TextEditingController(),
-      wing = TextEditingController(), body = TextEditingController();
+      body = TextEditingController();
+  String? sector, wing;
+  int locationGeneration = 0;
   String type = 'molba', right = 'unknown', sanction = 'unknown', ban = 'unknown';
   bool oneTime = false, noPrior = false, busy = false;
   DateTime? lastVisit;
 
   @override
-  void dispose() { name.dispose(); id.dispose(); wing.dispose(); body.dispose(); super.dispose(); }
+  void dispose() { name.dispose(); id.dispose(); body.dispose(); super.dispose(); }
 
   void show(String text) {
     if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
@@ -65,6 +104,7 @@ class _HomePageState extends State<HomePage> {
 
   Future<void> save() async {
     if (busy || !form.currentState!.validate()) return;
+    if (!validLocation(sector, wing)) { show('Избери сектор и крило.'); return; }
     if (oneTime && !noPrior && lastVisit == null) { show('Избери датум на последната посета.'); return; }
     setState(() => busy = true);
     try {
@@ -78,7 +118,8 @@ class _HomePageState extends State<HomePage> {
         'otherRequestType': '',
         'applicantName': name.text.trim(),
         'applicantId': id.text.trim(),
-        'applicantWing': wing.text.trim(),
+        'applicantSector': sector!,
+        'applicantWing': wing!,
         'rightToRequest': right,
         'reportOrSanction': sanction,
         'activeBan': ban,
@@ -95,8 +136,8 @@ class _HomePageState extends State<HomePage> {
       );
       if (saved == null) return;
       show('Шифрираната датотека е зачувана на избраната локација.');
-      form.currentState!.reset(); name.clear(); id.clear(); wing.clear(); body.clear();
-      setState(() { type = 'molba'; right = 'unknown'; sanction = 'unknown'; ban = 'unknown'; oneTime = false; noPrior = false; lastVisit = null; });
+      form.currentState!.reset(); name.clear(); id.clear(); body.clear();
+      setState(() { locationGeneration++; sector = null; wing = null; type = 'molba'; right = 'unknown'; sanction = 'unknown'; ban = 'unknown'; oneTime = false; noPrior = false; lastVisit = null; });
     } catch (e) { show('Зачувувањето не успеа: ' + e.toString()); }
     finally { if (mounted) setState(() => busy = false); }
   }
@@ -121,7 +162,17 @@ class _HomePageState extends State<HomePage> {
     TextFormField(controller: id, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'ID број на подносителот'),
       validator: (v) => RegExp(r'^\d{1,32}$').hasMatch(v?.trim() ?? '') ? null : 'Внеси ID број со цифри.'),
     const SizedBox(height: 10),
-    TextFormField(controller: wing, decoration: const InputDecoration(labelText: 'Крило / одделение'), validator: requiredValue),
+    DropdownButtonFormField<String>(
+      key: ValueKey('sector-$locationGeneration'), isExpanded: true, initialValue: sector, decoration: const InputDecoration(labelText: 'Сектор'),
+      items: institutionSectors.keys.map((s) => DropdownMenuItem(value: s, child: Text(s))).toList(),
+      validator: (s) => s == null ? 'Избери сектор.' : null,
+      onChanged: (s) => setState(() { sector = s; final choices = institutionSectors[s] ?? []; wing = choices.length == 1 ? choices.first : null; })),
+    const SizedBox(height: 10),
+    DropdownButtonFormField<String>(
+      key: ValueKey('wing-$locationGeneration-$sector'), isExpanded: true, initialValue: wing, decoration: const InputDecoration(labelText: 'Крило / одделение'),
+      items: (institutionSectors[sector] ?? []).map((s) => DropdownMenuItem(value: s, child: Text(s))).toList(),
+      validator: (s) => s == null ? 'Избери крило.' : null,
+      onChanged: (s) => setState(() => wing = s)),
     const SizedBox(height: 8),
     answer('Дали има право на барањето?', right, (v) => setState(() => right = v)),
     answer('Дали е под извештај или санкција?', sanction, (v) => setState(() => sanction = v)),
@@ -175,13 +226,17 @@ class _UploadPageState extends State<UploadPage> {
     try {
       await api.login(auth.$1, auth.$2);
       final me = await api.me();
-      if (!sourceRoles.contains(me['role'])) throw const ApiError('Потребна е сметка од затворено, отворено или полуотворено одделение.');
+      if (!sourceRoles.contains(me['role'])) throw const ApiError('Потребна е овластена сметка од одделение или интерна амбуланта.');
       if (me['mustChangePassword'] == true) throw const ApiError('Прво смени ја почетната лозинка во главната апликација, па обиди се повторно.');
       for (final file in selection) {
         try {
           final bytes = await file.readAsBytes();
           if (bytes.length > 262144) throw const FormatException('Датотеката е преголема.');
           final record = await Envelope.decrypt(bytes, auth.$3);
+          if (!mounted) return;
+          if (!await completeLegacyLocation(context, record)) {
+            throw const FormatException('Не е избран сектор/крило; датотеката не е испратена.');
+          }
           final result = await api.submit(record);
           if (result['duplicate'] == true) { duplicates++; } else { sent++; }
         } catch (e) { errors.add(file.name + ': ' + e.toString()); }
@@ -195,7 +250,7 @@ class _UploadPageState extends State<UploadPage> {
   @override
   Widget build(BuildContext context) => ListView(padding: const EdgeInsets.all(16), children: [
     const Card(child: Padding(padding: EdgeInsets.all(14),
-      child: Text('Избери шифрирани датотеки, најави се со сметка од едно од трите одделенија и внеси ја лозинката на датотеката.'))),
+      child: Text('Избери шифрирани датотеки, најави се со овластена сметка од одделение или интерна амбуланта и внеси ја лозинката на датотеката.'))),
     const SizedBox(height: 12),
     FilledButton.icon(onPressed: busy ? null : upload, icon: const Icon(Icons.folder_open),
       label: Text(busy ? 'Се испраќа…' : 'Избери .zdnp датотеки')),

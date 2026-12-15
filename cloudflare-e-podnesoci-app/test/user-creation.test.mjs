@@ -203,7 +203,8 @@ test("source users submit structured requests and director sees every field", as
     otherRequestType: "",
     applicantName: "Test Applicant",
     applicantId: "000123456",
-    applicantWing: "Крило А",
+    applicantSector: "Зграда (затворено)",
+    applicantWing: "1",
     rightToRequest: "yes",
     reportOrSanction: "no",
     activeBan: "unknown",
@@ -212,13 +213,20 @@ test("source users submit structured requests and director sees every field", as
     lastOneTimeVisit: "2026-11-20",
     body: "Ова е доволно долго образложение за симулацискиот тест.",
   };
+  const offlineCreatedAt = new Date().toISOString();
+  const offlinePayload = { ...payload, offlineId: "a".repeat(32), offlineCreatedAt };
   const submitted = await send(store, "/api/requests", {
     method: "POST",
     cookie: staffCookie,
-    body: payload,
+    body: offlinePayload,
   });
   const submittedBody = await submitted.json();
   assert.equal(submitted.status, 201, JSON.stringify(submittedBody));
+  const duplicateOffline = await send(store, "/api/requests", {
+    method: "POST", cookie: staffCookie, body: offlinePayload,
+  });
+  assert.equal(duplicateOffline.status, 200);
+  assert.equal((await duplicateOffline.json()).duplicate, true);
 
   const rejectedSubmit = await send(store, "/api/requests", {
     method: "POST",
@@ -256,7 +264,9 @@ test("source users submit structured requests and director sees every field", as
   assert.ok(item, "submitted request must appear in the staff user's list");
   assert.equal(item.requestType, "molba");
   assert.equal(item.applicantId, "000123456", "leading zeroes must be preserved");
-  assert.equal(item.applicantWing, "Крило А");
+  assert.equal(item.applicantSector, "Зграда (затворено)");
+  assert.equal(item.applicantWing, "1");
+  assert.equal(item.offlineCreatedAt, offlineCreatedAt);
   assert.equal(item.rightToRequest, "yes");
   assert.equal(item.reportOrSanction, "no");
   assert.equal(item.activeBan, "unknown");

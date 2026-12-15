@@ -5,6 +5,7 @@ on:
     paths:
       - "apps/zdnp-offline-client/**"
       - "cloudflare-e-podnesoci-app/src/worker.js"
+      - "cloudflare-e-podnesoci-app/test/**"
       - ".github/workflows/zdnp-offline-client.yml"
   pull_request:
     paths:
@@ -31,10 +32,28 @@ jobs:
           cache: true
       - name: Generate Android platform files
         run: flutter create --project-name zdnp_offline_client --platforms=android .
+      - name: Enable Android internet permission
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          manifest = Path("android/app/src/main/AndroidManifest.xml")
+          content = manifest.read_text()
+          permission = '<uses-permission android:name="android.permission.INTERNET" />'
+          if permission not in content:
+              content = content.replace("<application", "    " + permission + chr(10) + "    <application", 1)
+              manifest.write_text(content)
+          if permission not in manifest.read_text():
+              raise SystemExit("INTERNET permission missing from main manifest")
+          PY
       - run: flutter pub get
       - run: flutter analyze --no-fatal-infos lib/main.dart
       - name: Build Android release
         run: flutter build apk --release --dart-define=ZDNP_API_BASE_URL=https://zdnp-e-podnesoci-app-api.totalmarketing2025.workers.dev
+      - name: Verify release APK internet permission
+        run: |
+          aapt=$(find "${ANDROID_HOME:?}/build-tools" -type f -name aapt | sort -V | tail -n 1)
+          test -n "$aapt"
+          "$aapt" dump permissions build/app/outputs/flutter-apk/app-release.apk | grep -F "android.permission.INTERNET"
       - uses: actions/upload-artifact@v6
         with:
           name: zdnp-offline-client-android
@@ -69,3 +88,5 @@ jobs:
           node-version: "22"
       - name: Check standalone Worker syntax
         run: node --check src/worker.js
+      - name: Test offline request integration in isolated SQLite
+        run: npm test

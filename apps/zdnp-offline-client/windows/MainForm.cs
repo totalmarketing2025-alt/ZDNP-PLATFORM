@@ -14,7 +14,8 @@ namespace ZdnpOfflineClient
         private readonly ComboBox requestType = new ComboBox();
         private readonly TextBox applicantName = new TextBox();
         private readonly TextBox applicantId = new TextBox();
-        private readonly TextBox applicantWing = new TextBox();
+        private readonly ComboBox applicantSector = LocationBox();
+        private readonly ComboBox applicantWing = LocationBox();
         private readonly TextBox body = new TextBox();
         private readonly ComboBox rightToRequest = AnswerBox();
         private readonly ComboBox reportOrSanction = AnswerBox();
@@ -69,6 +70,8 @@ namespace ZdnpOfflineClient
             offline.Controls.Add(Row("Име и презиме на подносителот", applicantName));
             applicantId.KeyPress += OnlyDigits;
             offline.Controls.Add(Row("ID број на подносителот", applicantId));
+            BindLocation(applicantSector, applicantWing);
+            offline.Controls.Add(Row("Сектор", applicantSector));
             offline.Controls.Add(Row("Крило / одделение", applicantWing));
             offline.Controls.Add(Row("Дали има право на барањето?", rightToRequest));
             offline.Controls.Add(Row("Под извештај или санкција?", reportOrSanction));
@@ -109,7 +112,7 @@ namespace ZdnpOfflineClient
             };
             uploadTab.Controls.Add(upload);
             upload.Controls.Add(new Label {
-                Text = "Избери шифрирани .zdnp датотеки од USB. Најавата е дозволена само за сметки од затворено, отворено и полуотворено одделение.",
+                Text = "Избери шифрирани .zdnp датотеки од USB. Најавата е дозволена за овластени сметки од одделенијата и интерната амбуланта.",
                 Width = 920, Height = 58, BackColor = Color.FromArgb(235, 244, 243),
                 Padding = new Padding(8), TextAlign = ContentAlignment.MiddleLeft
             });
@@ -135,6 +138,58 @@ namespace ZdnpOfflineClient
             statusLabel.Height = 72;
             statusLabel.Text = "Оригиналните датотеки остануваат на USB. Истата датотека може безбедно да се избере повторно.";
             upload.Controls.Add(statusLabel);
+        }
+
+        private static readonly Dictionary<string, string[]> InstitutionSectors = new Dictionary<string, string[]> {
+            { "Зграда (затворено)", new[] { "1","2","3","4","5","6","7","8","9","Хашко крило","Изолација","Самици","Амбуланта / старечко","ДН-посети" } },
+            { "Полуотворено одделение", new[] { "A1","A2","B1","B2","Самица" } },
+            { "Отворено одделение", new[] { "Без крило" } },
+            { "Женско одделение", new[] { "Без крило" } }
+        };
+        private static ComboBox LocationBox() { return new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList }; }
+        private static void BindLocation(ComboBox sector, ComboBox wing)
+        {
+            sector.Items.AddRange(InstitutionSectors.Keys.Cast<object>().ToArray());
+            sector.SelectedIndexChanged += (s, e) => {
+                wing.Items.Clear();
+                if (sector.SelectedItem == null) return;
+                wing.Items.AddRange(InstitutionSectors[sector.Text].Cast<object>().ToArray());
+                if (wing.Items.Count == 1) wing.SelectedIndex = 0;
+            };
+        }
+        private static bool ValidLocation(string sector, string wing)
+        {
+            string[] choices;
+            return InstitutionSectors.TryGetValue(sector ?? "", out choices) && choices.Contains(wing);
+        }
+        private bool CompleteLegacyLocation(IDictionary<string, object> record)
+        {
+            object sectorValue, wingValue;
+            record.TryGetValue("applicantSector", out sectorValue);
+            record.TryGetValue("applicantWing", out wingValue);
+            if (ValidLocation(Convert.ToString(sectorValue), Convert.ToString(wingValue))) return true;
+            using (var dialog = new Form { Text = "Усогласи сектор и крило", Width = 540, Height = 265,
+                StartPosition = FormStartPosition.CenterParent, FormBorderStyle = FormBorderStyle.FixedDialog,
+                MaximizeBox = false, MinimizeBox = false })
+            {
+                var sector = LocationBox();
+                var wing = LocationBox();
+                BindLocation(sector, wing);
+                var label = new Label { Left = 15, Top = 15, Width = 490, Height = 45,
+                    Text = "Стара ознака: " + Convert.ToString(wingValue) + ". Избери точна локација за овој поднесок." };
+                sector.SetBounds(15, 70, 490, 30);
+                wing.SetBounds(15, 110, 490, 30);
+                var ok = new Button { Text = "Потврди", Left = 255, Top = 155, Width = 120, Enabled = false, DialogResult = DialogResult.OK };
+                var cancel = new Button { Text = "Прескокни", Left = 385, Top = 155, Width = 120, DialogResult = DialogResult.Cancel };
+                sector.SelectedIndexChanged += (s, e) => ok.Enabled = ValidLocation(sector.Text, wing.Text);
+                wing.SelectedIndexChanged += (s, e) => ok.Enabled = ValidLocation(sector.Text, wing.Text);
+                dialog.Controls.AddRange(new Control[] { label, sector, wing, ok, cancel });
+                dialog.AcceptButton = ok; dialog.CancelButton = cancel;
+                if (dialog.ShowDialog(this) != DialogResult.OK || !ValidLocation(sector.Text, wing.Text)) return false;
+                record["applicantSector"] = sector.Text;
+                record["applicantWing"] = wing.Text;
+                return true;
+            }
         }
 
         private static ComboBox AnswerBox()
@@ -175,10 +230,10 @@ namespace ZdnpOfflineClient
         private async void SaveOffline(object sender, EventArgs e)
         {
             if (String.IsNullOrWhiteSpace(applicantName.Text) || applicantName.Text.Trim().Length < 3 ||
-                String.IsNullOrWhiteSpace(applicantId.Text) || String.IsNullOrWhiteSpace(applicantWing.Text) ||
+                !System.Text.RegularExpressions.Regex.IsMatch(applicantId.Text.Trim(), @"^[0-9]{1,32}$") || !ValidLocation(applicantSector.Text, applicantWing.Text) ||
                 String.IsNullOrWhiteSpace(body.Text) || body.Text.Trim().Length < 10)
             {
-                MessageBox.Show("Пополнете име, ID број, крило и образложение од најмалку 10 знаци.", "Недостасуваат податоци",
+                MessageBox.Show("Пополнете име, ID број, сектор, крило и образложение од најмалку 10 знаци.", "Недостасуваат податоци",
                     MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
@@ -211,7 +266,8 @@ namespace ZdnpOfflineClient
                         { "otherRequestType", "" },
                         { "applicantName", applicantName.Text.Trim() },
                         { "applicantId", applicantId.Text.Trim() },
-                        { "applicantWing", applicantWing.Text.Trim() },
+                        { "applicantSector", applicantSector.Text },
+                        { "applicantWing", applicantWing.Text },
                         { "rightToRequest", AnswerValue(rightToRequest) },
                         { "reportOrSanction", AnswerValue(reportOrSanction) },
                         { "activeBan", AnswerValue(activeBan) },
@@ -225,7 +281,7 @@ namespace ZdnpOfflineClient
                     File.WriteAllBytes(dialog.FileName, encrypted);
                     MessageBox.Show("Шифрираната датотека е зачувана. Лозинката е посебна од лозинката за сметката.",
                         "Зачувано", MessageBoxButtons.OK, MessageBoxIcon.Information);
-                    applicantName.Clear(); applicantId.Clear(); applicantWing.Clear(); body.Clear();
+                    applicantName.Clear(); applicantId.Clear(); applicantSector.SelectedIndex = -1; applicantWing.Items.Clear(); body.Clear();
                     requestType.SelectedIndex = 0;
                     rightToRequest.SelectedIndex = 0; reportOrSanction.SelectedIndex = 0; activeBan.SelectedIndex = 0;
                     oneTimeVisit.Checked = false; noPreviousVisit.Checked = false; lastVisit.Value = DateTime.Today;
@@ -284,6 +340,7 @@ namespace ZdnpOfflineClient
                         byte[] bytes = await Task.Run(() => File.ReadAllBytes(path));
                         if (bytes.Length > 262144) throw new InvalidDataException("Датотеката е преголема.");
                         var record = await Task.Run(() => OfflineCrypto.Decrypt(bytes, filePassword.Text));
+                        if (!CompleteLegacyLocation(record)) throw new InvalidDataException("Не е избран сектор/крило; датотеката не е испратена.");
                         var response = await Task.Run(() => api.Submit(record));
                         object isDuplicate;
                         if (response.TryGetValue("duplicate", out isDuplicate) && Convert.ToBoolean(isDuplicate))
