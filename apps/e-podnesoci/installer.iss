@@ -33,15 +33,16 @@ RestartApplications=no
 DisableProgramGroupPage=yes
 
 [Tasks]
-Name: "desktopicon"; Description: "Креирај кратенка на работната површина"; GroupDescription: "Дополнителни задачи:"; Flags: unchecked
+Name: "desktopicon"; Description: "Креирај кратенка на работната површина"; GroupDescription: "Дополнителни задачи:"
 
 [Files]
 Source: "build\windows\x64\runner\Release\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "windows\runner\resources\app_icon.ico"; DestDir: "{app}"; DestName: "zdnp-app.ico"; Flags: ignoreversion
 Source: "installer\vc_redist.x64.exe"; DestDir: "{tmp}"; Flags: deleteafterinstall
 
 [Icons]
-Name: "{autoprograms}\e-ПОДНЕСОЦИ · Идризово"; Filename: "{app}\{#AppExe}"; WorkingDir: "{app}"; IconFilename: "{app}\{#AppExe}"
-Name: "{autodesktop}\e-ПОДНЕСОЦИ · Идризово"; Filename: "{app}\{#AppExe}"; WorkingDir: "{app}"; IconFilename: "{app}\{#AppExe}"; Tasks: desktopicon
+Name: "{autoprograms}\e-ПОДНЕСОЦИ · Идризово"; Filename: "{app}\{#AppExe}"; WorkingDir: "{app}"; IconFilename: "{app}\zdnp-app.ico"
+Name: "{autodesktop}\e-ПОДНЕСОЦИ · Идризово"; Filename: "{app}\{#AppExe}"; WorkingDir: "{app}"; IconFilename: "{app}\zdnp-app.ico"; Tasks: desktopicon
 
 [Run]
 Filename: "{tmp}\vc_redist.x64.exe"; Parameters: "/install /quiet /norestart"; StatusMsg: "Се подготвува Microsoft Visual C++ Runtime..."; Check: not IsVCRuntimeInstalled; Flags: waituntilterminated

@@ -41,9 +41,23 @@ jobs:
               raise SystemExit("INTERNET permission missing from main manifest")
           PY
       - run: flutter pub get
+      - name: Generate and verify branded Android launcher icons
+        run: |
+          icon=android/app/src/main/res/mipmap-mdpi/ic_launcher.png
+          before=$(sha256sum "$icon" | cut -d ' ' -f1)
+          dart run flutter_launcher_icons
+          after=$(sha256sum "$icon" | cut -d ' ' -f1)
+          test "$before" != "$after"
+          test -f android/app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml
       - run: flutter analyze
       - name: Build release APK
         run: flutter build apk --release --dart-define=ZDNP_API_BASE_URL=https://zdnp-e-podnesoci-app-api.totalmarketing2025.workers.dev
+      - name: Verify APK launcher resources
+        run: |
+          aapt=$(find "${ANDROID_HOME:?}/build-tools" -type f -name aapt | sort -V | tail -n 1)
+          test -n "$aapt"
+          "$aapt" dump badging build/app/outputs/flutter-apk/app-release.apk > /tmp/zdnp-apk-badging.txt
+          grep -E '^application-icon-[0-9]+:' /tmp/zdnp-apk-badging.txt
       - uses: actions/upload-artifact@v6
         with:
           name: zdnp-e-podnesoci-android-standalone
@@ -64,12 +78,18 @@ jobs:
           cache: true
       - name: Generate Windows platform files
         run: flutter create --project-name zdnp_e_podnesoci --platforms=windows,android .
+      - run: flutter pub get
+      - name: Generate and verify branded Windows launcher icon
+        shell: pwsh
+        run: |
+          $icon = "windows/runner/resources/app_icon.ico"
+          $before = (Get-FileHash $icon).Hash
+          dart run flutter_launcher_icons
+          if ($LASTEXITCODE -ne 0) { throw "Icon generation failed." }
+          if ((Get-FileHash $icon).Hash -eq $before) { throw "Default Windows icon was not replaced." }
       - name: Configure branded Windows runner
         shell: pwsh
         run: ./scripts/configure-windows-runner.ps1
-      - run: flutter pub get
-      - name: Generate branded launcher icon
-        run: dart run flutter_launcher_icons
       - run: flutter analyze --no-fatal-infos
       - name: Build Windows release
         run: flutter build windows --release
@@ -94,6 +114,8 @@ jobs:
           $define = '/DAppVersion="' + $version + '"'
           & $iscc.FullName $define "installer.iss"
           if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed with exit code $LASTEXITCODE." }
+          python ./scripts/verify-windows-icons.py windows/runner/resources/app_icon.ico build/windows/x64/runner/Release/zdnp_e_podnesoci.exe build/installer/ZDNP-ePodnesoci-Setup-x64.exe
+          if ($LASTEXITCODE -ne 0) { throw "Windows embedded icon verification failed." }
           ./scripts/smoke-test-installer.ps1
       - uses: actions/upload-artifact@v6
         with:
