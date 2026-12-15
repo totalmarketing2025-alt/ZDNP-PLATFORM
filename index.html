@@ -5,8 +5,52 @@
 <meta charset="utf-8"/>
 <meta content="width=device-width, initial-scale=1" name="viewport"/>
 <meta content="#082d4b" name="theme-color"/>
-<meta content="Независна граѓанска платформа „Нов почеток“ – Скопје. Човекови права, достоинство, поддршка и ресоцијализација." name="description"/>
-<title>Нов почеток – Секој заслужува втора шанса!</title>
+<meta content="Граѓанска платформа „Нов почеток – Скопје“ (ЗДНП) за човекови права, права на осудени лица, ресоцијализација, реинтеграција и поддршка на семејствата." name="description"/>
+<title>Нов почеток – Скопје | Човекови права и ресоцијализација</title>
+<link rel="canonical" href="https://zdnp.org/"/>
+<meta name="robots" content="index, follow, max-image-preview:large"/>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "Organization",
+      "@id": "https://zdnp.org/#organization",
+      "name": "Нов почеток – Скопје",
+      "alternateName": [
+        "ЗДНП",
+        "ZDNP",
+        "Fillim i Ri – Shkup"
+      ],
+      "url": "https://zdnp.org/",
+      "logo": "https://zdnp.org/assets/logo.svg",
+      "description": "Граѓанска платформа „Нов почеток – Скопје“ (ЗДНП) за човекови права, права на осудени лица, ресоцијализација, реинтеграција и поддршка на семејствата.",
+      "sameAs": [
+        "https://www.facebook.com/share/1K4GPP2dSV/"
+      ],
+      "address": {
+        "@type": "PostalAddress",
+        "addressLocality": "Скопје",
+        "addressCountry": "MK"
+      }
+    },
+    {
+      "@type": "WebSite",
+      "@id": "https://zdnp.org/#website",
+      "url": "https://zdnp.org/",
+      "name": "Нов почеток – Скопје",
+      "alternateName": "ZDNP",
+      "publisher": {
+        "@id": "https://zdnp.org/#organization"
+      },
+      "inLanguage": [
+        "mk",
+        "sq"
+      ]
+    }
+  ]
+}
+</script>
 <meta property="og:type" content="website"/>
 <meta property="og:site_name" content="Нов почеток – Скопје"/>
 <meta property="og:title" content="Нов почеток – Скопје"/>
@@ -567,8 +611,8 @@ function setLanguage(lang){
   const total=document.getElementById('totalScore');
   if(total&&Number(total.textContent.split('/')[0])===0){document.getElementById('scoreMeaning').textContent=window.currentLang==='sq'?'Zgjidhni vlerat për të parë shembullin.':'Изберете вредности за да го видите примерот.';}
   else if(typeof updateScore==='function')updateScore();
-  document.title=window.currentLang==='sq'?'Fillim i Ri – Çdokush meriton një shans të dytë!':'Нов почеток – Секој заслужува втора шанса!';
-  document.querySelector('meta[name="description"]').content=window.currentLang==='sq'?'Platformë e pavarur qytetare Fillim i Ri – Shkup. Të drejtat e njeriut, mbështetje dhe risocializim.':'Независна граѓанска платформа „Нов почеток“ – Скопје. Човекови права, достоинство, поддршка и ресоцијализација.';
+  document.title=window.currentLang==='sq'?'Fillim i Ri – Shkup | Të drejtat e njeriut dhe risocializimi':'Нов почеток – Скопје | Човекови права и ресоцијализација';
+  document.querySelector('meta[name="description"]').content=window.currentLang==='sq'?'Platforma qytetare Fillim i Ri – Shkup (ZDNP): të drejtat e njeriut, të drejtat e personave të dënuar, risocializimi, riintegrimi dhe mbështetja e familjeve.':'Граѓанска платформа „Нов почеток – Скопје“ (ЗДНП) за човекови права, права на осудени лица, ресоцијализација, реинтеграција и поддршка на семејствата.';
   try{localStorage.setItem('zdnp-lang',window.currentLang)}catch(e){}
 }
 document.querySelectorAll('[data-lang]').forEach(b=>b.addEventListener('click',()=>setLanguage(b.dataset.lang)));
