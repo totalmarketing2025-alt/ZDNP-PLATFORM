@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:file_picker/file_picker.dart' as file_picker;
 import 'api.dart';
 import 'offline_envelope.dart';
@@ -80,7 +80,7 @@ class _OfflineImportPageState extends State<OfflineImportPage> {
     setState(() { busy = true; message = ''; });
     try {
       final files = await file_picker.FilePicker.pickFiles(type: file_picker.FileType.custom,
-        allowedExtensions: const ['zdnp'], allowMultiple: true);
+        allowedExtensions: const ['zdnp']);
       if (files.isEmpty || !mounted) return;
       final next = <_ImportItem>[];
       final ids = <String>{};
@@ -105,8 +105,10 @@ class _OfflineImportPageState extends State<OfflineImportPage> {
           next.add(_ImportItem(file.name, status: e is FormatException ? e.message.toString() : 'Невалидна датотека или лозинка', selected: false));
         }
       }
-      if (mounted) setState(() { items = next; sent = 0; duplicate = 0; failed = 0;
-        message = 'Проверени: ${next.length}. Избери кои поднесоци ќе се испратат.'; });
+      if (mounted) {
+        setState(() { items = next; sent = 0; duplicate = 0; failed = 0;
+          message = 'Проверени: ${next.length}. Избери кои поднесоци ќе се испратат.'; });
+      }
     } catch (_) {
       if (mounted) setState(() => message = 'Не успеа изборот на датотеки.');
     } finally {
@@ -130,7 +132,9 @@ class _OfflineImportPageState extends State<OfflineImportPage> {
     try {
       final me = await widget.api.me();
       if (!['closed_unit','open_unit','semi_open_unit','female_unit','internal_clinic'].contains(me['role']) ||
-          me['mustChangePassword'] == true) throw const ApiException('Потребна е овластена сметка со променета почетна лозинка.');
+          me['mustChangePassword'] == true) {
+        throw const ApiException('Потребна е овластена сметка со променета почетна лозинка.');
+      }
       for (final item in selected) {
         if (!mounted) return;
         try {

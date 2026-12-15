@@ -50,7 +50,9 @@ class Envelope {
     final record = jsonDecode(utf8.decode(cipher.decryptBytes(enc.Encrypted(encrypted), iv: enc.IV(iv))));
     if (record is! Map<String, dynamic> || !{'molba', 'baranje'}.contains(record['requestType']) ||
         record['offlineId'] is! String || !RegExp(r'^[a-f0-9]{32}$').hasMatch(record['offlineId'].toString()) ||
-        record['offlineCreatedAt'] is! String) throw const FormatException('Податоците не се валидни.');
+        record['offlineCreatedAt'] is! String) {
+      throw const FormatException('Податоците не се валидни.');
+    }
     return record;
   }
 }
