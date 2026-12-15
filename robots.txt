@@ -1,0 +1,21 @@
+User-agent: *
+Allow: /
+Disallow: /api/
+Disallow: /backend/
+Disallow: /database/
+Disallow: /cloudflare-e-podnesoci/
+Disallow: /cloudflare-e-podnesoci-app/
+Disallow: /phase6-backend/
+Disallow: /phase7-portal/
+Disallow: /phase8-portal/
+Disallow: /phase9-workflow/
+Disallow: /phase10-admin/
+Disallow: /phase11-backend/
+Disallow: /sandbox-backend/
+Disallow: /prototype/
+Disallow: /tests/
+Disallow: /apps/
+Disallow: /docs/
+Disallow: /.github/
+
+Sitemap: https://zdnp.org/sitemap.xml
