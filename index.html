@@ -366,6 +366,14 @@ nav a:focus-visible,.language-switch button:focus-visible,.menu-toggle:focus-vis
 <section class="news-section" id="vesti" aria-labelledby="news-title">
 <div class="container">
 <div class="section-head"><div class="section-kicker" data-i18n="214">Актуелности</div><h2 id="news-title" data-i18n="215">Вести и новости</h2><p data-i18n="216">Новости и известувања од граѓанската платформа „Нов почеток“ – Скопје.</p></div>
+<article class="news-card" id="news-idrizovo-seventh-wing">
+<div class="news-card-side"><span class="news-category" data-i18n="273">Актуелности од казнено-поправните установи</span><time class="news-date" datetime="2026-12-21">21.12.2026</time></div>
+<div class="news-card-copy"><h3 data-i18n="274">Повторно отворено седмото крило во затвореното одделение на КПД Идризово</h3>
+<p data-i18n="275">Според потврдени информации со кои располага платформата, на 20 декември 2026 година повторно е ставено во функција седмото крило во затвореното одделение на Казнено-поправниот дом Идризово, кое беше опожарено за време на претходниот бунт на затворениците.</p>
+<p data-i18n="276">Со повторното отворање на крилото започнато е и сместување на затворени лица во неговите простории.</p>
+<p data-i18n="277">Платформата „Нов почеток – Скопје“ ќе продолжи да ја следи состојбата во казнено-поправните установи, со особен акцент на условите за сместување, безбедноста и почитувањето на правата на затворените лица.</p>
+<div class="apparel-actions"><a href="/vesti/idrizovo-sedmo-krilo.html" data-wing-read class="news-share-button apparel-link" data-i18n="271">Отвори ја веста</a><a class="news-share-button apparel-link" data-wing-facebook href="https://www.facebook.com/sharer/sharer.php?u=https%3A%2F%2Fzdnp.org%2Fvesti%2Fidrizovo-sedmo-krilo.html" target="_blank" rel="noopener noreferrer" data-i18n="272">Сподели на Facebook</a></div>
+<div class="apparel-languages"><a href="/vesti/idrizovo-sedmo-krilo.html" hreflang="mk" lang="mk">Македонски</a> · <a href="/vesti/idrizove-krahu-i-shtate.html" hreflang="sq" lang="sq">Shqip</a> · <a href="/vesti/idrizovo-seventh-wing.html" hreflang="en" lang="en">English</a></div></div></article>
 <article class="news-card" id="news-branded-apparel">
 <div class="news-card-side"><span class="news-category" data-i18n="261">Активности на платформата</span><time class="news-date" datetime="2026-12-19">19.12.2026</time></div>
 <div class="news-card-copy">
@@ -677,6 +685,11 @@ i18nTexts["269"]=["Маички и дуксери – визуелен прик�
 i18nTexts["270"]=["Зимски капи и качкети – визуелен приказ на опремата","Kapela dimërore dhe kapele me strehë – paraqitje vizuale"];
 i18nTexts["271"]=["Отвори ја веста","Hape lajmin"];
 i18nTexts["272"]=["Сподели на Facebook","Shpërndaje në Facebook"];
+i18nTexts["273"]=["Актуелности од казнено-поправните установи","Aktualitete nga institucionet ndëshkuese-korrektuese"];
+i18nTexts["274"]=["Повторно отворено седмото крило во затвореното одделение на КПД Идризово","Rihapet krahu i shtatë në repartin e mbyllur të Burgut të Idrizovës"];
+i18nTexts["275"]=["Според потврдени информации со кои располага платформата, на 20 декември 2026 година повторно е ставено во функција седмото крило во затвореното одделение на Казнено-поправниот дом Идризово, кое беше опожарено за време на претходниот бунт на затворениците.","Sipas informacioneve të konfirmuara që disponon platforma, më 20 dhjetor 2026 u rikthye në funksion krahu i shtatë i repartit të mbyllur të Burgut të Idrizovës, i cili ishte përfshirë nga zjarri gjatë revoltës së mëparshme të të burgosurve."];
+i18nTexts["276"]=["Со повторното отворање на крилото започнато е и сместување на затворени лица во неговите простории.","Me rihapjen e krahut ka filluar edhe vendosja e personave të burgosur në ambientet e tij."];
+i18nTexts["277"]=["Платформата „Нов почеток – Скопје“ ќе продолжи да ја следи состојбата во казнено-поправните установи, со особен акцент на условите за сместување, безбедноста и почитувањето на правата на затворените лица.","Platforma “Fillim i Ri – Shkup” do të vazhdojë ta ndjekë gjendjen në institucionet ndëshkuese-korrektuese, me vëmendje të veçantë ndaj kushteve të akomodimit, sigurisë dhe respektimit të të drejtave të personave të burgosur."];
 window.criteriaSq = ["Marrja e përgjegjësisë", "Sjellja dhe respektimi i rregullave", "Pjesëmarrja në programe risocializimi", "Arsimi dhe zhvillimi personal", "Zanati dhe aftësimi profesional", "Shprehitë e punës dhe përgjegjësia", "Komunikimi dhe zgjidhja e konflikteve", "Stabiliteti personal dhe shprehitë e shëndetshme", "Përgjegjësia ndaj familjes dhe shoqërisë", "Plani për jetën pas lirimit"];
 window.messagesSq = ["Nevojitet mbështetje e shtuar dhe plan individual.", "Përparim fillestar ose i pjesshëm.", "Përparim i mirë sipas kritereve ilustruese.", "Shkallë e lartë përparimi.", "Shkallë shumë e lartë përparimi sipas modelit ilustrues."];
 window.currentLang='mk';
@@ -687,6 +700,8 @@ function setLanguage(lang){
   for(const el of document.querySelectorAll('[data-i18n]')){
     const entry=i18nTexts[el.dataset.i18n];if(entry)el.textContent=entry[window.currentLang==='sq'?1:0];
   }
+  const wingRead=document.querySelector('[data-wing-read]');
+  if(wingRead){const path=window.currentLang==='sq'?'/vesti/idrizove-krahu-i-shtate.html':'/vesti/idrizovo-sedmo-krilo.html';wingRead.href=path;document.querySelector('[data-wing-facebook]').href='https://www.facebook.com/sharer/sharer.php?u='+encodeURIComponent('https://zdnp.org'+path);}
   const apparelRead=document.querySelector('[data-apparel-read]');
   if(apparelRead){const path=window.currentLang==='sq'?'/vesti/veshje-te-reja.html':'/vesti/brendirana-oprema.html';apparelRead.href=path;document.querySelector('[data-apparel-facebook]').href='https://www.facebook.com/sharer/sharer.php?u='+encodeURIComponent('https://zdnp.org'+path);document.querySelectorAll('#news-branded-apparel figure').forEach(figure=>figure.querySelector('img').alt=figure.querySelector('figcaption').textContent);}
   document.querySelectorAll('[data-lang]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.lang===window.currentLang)));
