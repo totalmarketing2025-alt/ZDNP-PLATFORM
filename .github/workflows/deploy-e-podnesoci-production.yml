@@ -1,0 +1,65 @@
+name: Deploy ZDNP e-PODNESOCI production API
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/deploy-e-podnesoci-production.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-e-podnesoci-app
+  cancel-in-progress: false
+
+jobs:
+  deploy-production:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: cloudflare-e-podnesoci-app
+    env:
+      PRODUCTION_API_URL: https://zdnp-e-podnesoci-app-api.totalmarketing2025.workers.dev
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install Worker tooling
+        run: npm install --no-audit --no-fund
+      - name: Validate Worker and run backend tests
+        run: |
+          npm run check
+          npm test
+      - name: Verify existing production API
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --retry 2 --connect-timeout 15 --max-time 30 "$PRODUCTION_API_URL/api/health" | node -e 'let s="";process.stdin.on("data",d=>s+=d);process.stdin.on("end",()=>{const j=JSON.parse(s);if(j.ok!==true||j.service!=="zdnp-e-podnesoci-app-api"||j.storage!=="durable-object-sqlite")process.exit(1);console.log(JSON.stringify(j))})'
+      - name: Deploy only the e-PODNESOCI production Worker
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$CLOUDFLARE_API_TOKEN" || { echo "::error::CLOUDFLARE_API_TOKEN not configured"; exit 1; }
+          test -n "$CLOUDFLARE_ACCOUNT_ID" || { echo "::error::CLOUDFLARE_ACCOUNT_ID not configured"; exit 1; }
+          # Preserve the existing Worker name, Durable Object namespace, variables and secrets.
+          # Do not rotate credentials, delete data or deploy unrelated Workers.
+          npx wrangler deploy --config wrangler.toml --keep-vars
+      - name: Verify production health and access control
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --retry 4 --retry-all-errors --connect-timeout 15 --max-time 30 "$PRODUCTION_API_URL/api/health" | node -e 'let s="";process.stdin.on("data",d=>s+=d);process.stdin.on("end",()=>{const j=JSON.parse(s);if(j.ok!==true||j.service!=="zdnp-e-podnesoci-app-api"||j.storage!=="durable-object-sqlite")process.exit(1);console.log(JSON.stringify(j))})'
+          # The backup and user data must never be exposed without authentication.
+          for endpoint in /api/system/backup /api/visits /api/chat/conversations; do
+            status="$(curl --silent --show-error --connect-timeout 15 --max-time 30 -o /dev/null -w '%{http_code}' "$PRODUCTION_API_URL$endpoint")"
+            test "$status" = 401 || { echo "::error::Unexpected HTTP $status for $endpoint"; exit 1; }
+            echo "$endpoint returned HTTP 401 (authentication required)"
+          done
+          echo "Production API health and unauthenticated access checks passed."
