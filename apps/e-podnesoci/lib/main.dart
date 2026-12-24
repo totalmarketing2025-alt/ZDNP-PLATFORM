@@ -565,10 +565,12 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
         error = null;
       });
     } catch (e) {
-      if (mounted) setState(() {
+      if (mounted) {
+        setState(() {
         error = e is ApiException ? e.message : 'Не можам да ги вчитам податоците.';
         if (e is ApiException && e.statusCode == 401) { requests = const []; users = const []; }
-      });
+        });
+      }
     } finally {
       dashboardLoadInFlight = false;
       if (mounted) {
@@ -1526,7 +1528,7 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
                   const Padding(
                     padding: EdgeInsets.all(36),
                     child: Center(child: CircularProgressIndicator()),
-                  )
+                  ),
                 if (error != null)
                   Card(
                     child: ListTile(
@@ -1535,7 +1537,7 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
                       trailing: IconButton(
                           onPressed: load, icon: const Icon(Icons.refresh)),
                     ),
-                  )
+                  ),
                 if (!loading) ...[
                   if (admin) userDirectory(),
                   const Padding(
@@ -2795,11 +2797,13 @@ class _InternalChatPageState extends State<InternalChatPage> with WidgetsBinding
         });
       }
     } catch (e) {
-      if (mounted) setState(() {
-        loading = false;
-        refreshError = e is ApiException ? e.message : 'Разговорите не се достапни.';
-        if (e is ApiException && e.statusCode == 401) conversations = const [];
-      });
+      if (mounted) {
+        setState(() {
+          loading = false;
+          refreshError = e is ApiException ? e.message : 'Разговорите не се достапни.';
+          if (e is ApiException && e.statusCode == 401) conversations = const [];
+        });
+      }
     } finally { loadInFlight = false; }
   }
 
