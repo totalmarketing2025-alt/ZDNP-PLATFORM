@@ -10,3 +10,8 @@ class_name = "EPodnesociStore"
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["EPodnesociStore"]
+
+# Heartbeat at minute 30 every UTC hour; the Durable Object determines the
+# 17:30 Europe/Skopje checkpoint (including summer/winter time).
+[triggers]
+crons = ["30 * * * *"]

@@ -61,6 +61,8 @@ class PortalApi {
 
   Future<Map<String, dynamic>> me() => get('/api/me');
 
+  Future<Map<String, dynamic>> backupStatus() => get('/api/system/backup');
+
   Future<Map<String, dynamic>> systemMode() => get('/api/system/mode');
 
   Future<Map<String, dynamic>> setLanVisualMode(bool enabled) =>
@@ -209,8 +211,14 @@ class PortalApi {
     await _send('/api/chat/conversations/$id', method: 'DELETE', body: const {});
   }
 
+  Future<Map<String, dynamic>> chatMessagePage(String id, {String? before, String? beforeId}) {
+    final query = before != null && beforeId != null
+        ? '?${Uri(queryParameters: {'before': before, 'beforeId': beforeId}).query}'
+        : '';
+    return get('/api/chat/conversations/$id/messages$query');
+  }
   Future<List<dynamic>> chatMessages(String id) async {
-    final result = await get('/api/chat/conversations/$id/messages');
+    final result = await chatMessagePage(id);
     return result['messages'] as List<dynamic>? ?? const [];
   }
 

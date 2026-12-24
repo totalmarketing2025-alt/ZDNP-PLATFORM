@@ -234,6 +234,16 @@ jobs:
           $config.Save((Join-Path (Get-Location) "App.config"))
       - name: Build Windows 7 compatible client
         run: msbuild ZdnpOfflineClient.csproj /m /p:Configuration=Release /p:Platform=AnyCPU /p:TargetFrameworkVersion=v4.8
+      - name: Install Inno Setup
+        run: choco install innosetup --no-progress -y
+      - name: Test offline backup and build Windows setup
+        shell: pwsh
+        run: ./smoke-test-installer.ps1
+      - uses: actions/upload-artifact@v6
+        with:
+          name: zdnp-offline-client-windows-installer
+          path: apps/zdnp-offline-client/windows/build/installer/ZDNP-Offline-Setup.exe
+          if-no-files-found: error
       - uses: actions/upload-artifact@v6
         with:
           name: zdnp-offline-client-windows

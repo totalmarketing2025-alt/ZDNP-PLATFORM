@@ -13,8 +13,30 @@ namespace ZdnpOfflineClient
     internal static class Program
     {
         [STAThread]
-        private static void Main()
+        private static void Main(string[] args)
         {
+            if (args.Length == 1 && args[0] == "--self-test")
+            {
+                try { BackupStore.SelfTest(); }
+                catch { Environment.ExitCode = 1; }
+                return;
+            }
+            if (args.Length == 1 && args[0] == "--backup")
+            {
+                try { BackupStore.RunDue(); }
+                catch { Environment.ExitCode = 1; }
+                return;
+            }
+            if (args.Length == 1 && args[0] == "--install-task")
+            {
+                Environment.ExitCode = BackupStore.RegisterTask() ? 0 : 1;
+                return;
+            }
+            if (args.Length == 1 && args[0] == "--remove-task")
+            {
+                BackupStore.RemoveTask();
+                return;
+            }
             ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
             ServicePointManager.Expect100Continue = false;
             Application.EnableVisualStyles();

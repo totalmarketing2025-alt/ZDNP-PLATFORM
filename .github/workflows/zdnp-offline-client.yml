@@ -5,12 +5,14 @@ on:
     paths:
       - "apps/zdnp-offline-client/**"
       - "cloudflare-e-podnesoci-app/src/worker.js"
+      - "cloudflare-e-podnesoci-app/wrangler.toml"
       - "cloudflare-e-podnesoci-app/test/**"
       - ".github/workflows/zdnp-offline-client.yml"
   pull_request:
     paths:
       - "apps/zdnp-offline-client/**"
       - "cloudflare-e-podnesoci-app/src/worker.js"
+      - "cloudflare-e-podnesoci-app/wrangler.toml"
       - ".github/workflows/zdnp-offline-client.yml"
   workflow_dispatch:
 
@@ -70,6 +72,16 @@ jobs:
       - uses: microsoft/setup-msbuild@v2
       - name: Build Windows 7 compatible client
         run: msbuild ZdnpOfflineClient.csproj /m /p:Configuration=Release /p:Platform=AnyCPU /p:TargetFrameworkVersion=v4.8
+      - name: Install Inno Setup
+        run: choco install innosetup --no-progress -y
+      - name: Test offline backup and build Windows setup
+        shell: pwsh
+        run: ./smoke-test-installer.ps1
+      - uses: actions/upload-artifact@v6
+        with:
+          name: zdnp-offline-client-windows-installer
+          path: apps/zdnp-offline-client/windows/build/installer/ZDNP-Offline-Setup.exe
+          if-no-files-found: error
       - uses: actions/upload-artifact@v6
         with:
           name: zdnp-offline-client-windows

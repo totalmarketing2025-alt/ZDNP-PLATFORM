@@ -2,6 +2,9 @@ const encoder = new TextEncoder();
 const SESSION_MS = 8 * 60 * 60 * 1000;
 const SESSION_COOKIE = "sid";
 export const PBKDF2_ITERATIONS = 100_000;
+const DAY_MS = 86400000;
+const RETENTION_DAYS = 30;
+const VISIT_CAPACITY = 16;
 const CHAT_ATTACHMENT_MAX_BYTES = 10 * 1024 * 1024;
 const ROLES = new Set(["admin", "director", "closed_unit", "open_unit", "semi_open_unit", "female_unit", "internal_clinic", "main_gate", "visitation"]);
 const SOURCE_ROLES = new Set(["closed_unit", "open_unit", "semi_open_unit", "female_unit", "internal_clinic"]);
@@ -60,6 +63,25 @@ function currentSkopjeDate(now = new Date()) {
     timeZone: "Europe/Skopje", year: "numeric", month: "2-digit", day: "2-digit",
   }).formatToParts(now).filter((part) => part.type !== "literal").map((part) => [part.type, part.value]));
   return parts.year + "-" + parts.month + "-" + parts.day;
+}
+
+// Europe/Skopje changes offset seasonally. Compute the UTC timestamp for the
+// local civil day, rather than using a fixed UTC cron hour.
+export function backupTimeForDay(day) {
+  const target = Date.parse(day + "T17:30:00Z");
+  const parts = Object.fromEntries(new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Europe/Skopje", year: "numeric", month: "2-digit", day: "2-digit",
+    hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+  }).formatToParts(new Date(target)).map(p => [p.type, p.value]));
+  const local = Date.parse(parts.year + "-" + parts.month + "-" + parts.day +
+    "T" + parts.hour + ":" + parts.minute + ":00Z");
+  return target - (local - target);
+}
+function offsetDay(day, days) {
+  return new Date(Date.parse(day + "T00:00:00Z") + days * DAY_MS).toISOString().slice(0, 10);
+}
+function retentionCutoff(now = Date.now()) {
+  return new Date(now - RETENTION_DAYS * DAY_MS).toISOString();
 }
 
 export class EPodnesociStore {
@@ -138,6 +160,13 @@ export class EPodnesociStore {
         setting_key TEXT PRIMARY KEY, setting_value TEXT NOT NULL,
         updated_by TEXT NOT NULL, updated_at TEXT NOT NULL
       );
+      CREATE TABLE IF NOT EXISTS backup_checkpoints (
+        day TEXT PRIMARY KEY, scheduled_at TEXT NOT NULL, recorded_at TEXT NOT NULL,
+        bookmark TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS offline_import_receipts (
+        offline_id TEXT PRIMARY KEY
+      );
       CREATE TABLE IF NOT EXISTS login_attempts (
         fingerprint TEXT PRIMARY KEY, attempts INTEGER NOT NULL,
         window_started INTEGER NOT NULL, locked_until INTEGER NOT NULL DEFAULT 0
@@ -148,6 +177,16 @@ export class EPodnesociStore {
     if (!bookingColumns.has("sector")) this.sql.exec("ALTER TABLE visit_bookings ADD COLUMN sector TEXT NOT NULL DEFAULT ''");
     if (!bookingColumns.has("wing")) this.sql.exec("ALTER TABLE visit_bookings ADD COLUMN wing TEXT NOT NULL DEFAULT ''");
     this.sql.exec("UPDATE visit_bookings SET wing='Самица' WHERE wing='Самичка'");
+    // Preserve the original scheduling account; older rows reflect the last
+    // recorded creator (the previous implementation overwrote it on edit).
+    if (!bookingColumns.has("updated_by")) this.sql.exec("ALTER TABLE visit_bookings ADD COLUMN updated_by TEXT");
+    if (!bookingColumns.has("updated_by_name")) this.sql.exec("ALTER TABLE visit_bookings ADD COLUMN updated_by_name TEXT");
+
+
+    const visitColumns = new Set(this.sql.exec("PRAGMA table_info(visits)").toArray().map(column => column.name));
+    if (!visitColumns.has("created_by")) this.sql.exec("ALTER TABLE visits ADD COLUMN created_by TEXT");
+    if (!visitColumns.has("created_by_name")) this.sql.exec("ALTER TABLE visits ADD COLUMN created_by_name TEXT");
+    this.sql.exec("UPDATE visits SET created_by=updated_by, created_by_name=updated_by_name WHERE created_by IS NULL");
 
     const requestColumns = new Set(this.sql.exec("PRAGMA table_info(requests)").toArray().map((column) => column.name));
     const requestColumnMigrations = [
@@ -170,6 +209,7 @@ export class EPodnesociStore {
       if (!requestColumns.has(column)) this.sql.exec(`ALTER TABLE requests ADD COLUMN ${column} ${definition}`);
     }
     this.sql.exec("CREATE UNIQUE INDEX IF NOT EXISTS requests_offline_id_unique ON requests(offline_id) WHERE offline_id IS NOT NULL");
+    this.sql.exec("INSERT OR IGNORE INTO offline_import_receipts(offline_id) SELECT offline_id FROM requests WHERE offline_id IS NOT NULL");
     const chatColumns = new Set(this.sql.exec("PRAGMA table_info(chat_messages)").toArray().map((column) => column.name));
     for (const [column, definition] of [
       ["attachment_id", "TEXT"], ["attachment_name", "TEXT"], ["attachment_type", "TEXT"], ["attachment_size", "INTEGER"],
@@ -184,6 +224,10 @@ export class EPodnesociStore {
     const method = request.method.toUpperCase();
     let actor = null;
     try {
+      if (path === "/internal/daily-maintenance" && method === "POST") {
+        await this.alarm();
+        return json({ ok: true });
+      }
       await this.ensureRetentionAlarm();
       if (path === "/api/health" && method === "GET") return json({ ok: true, service: "zdnp-e-podnesoci-app-api", storage: "durable-object-sqlite", serverTime: new Date().toISOString(), serverDate: currentSkopjeDate() });
 
@@ -210,6 +254,11 @@ export class EPodnesociStore {
         }
       }
 
+      if (path === "/api/system/backup" && method === "GET") {
+        if (actor.role !== "admin") return json({ error: "forbidden" }, 403);
+        const latest = this.sql.exec("SELECT day,scheduled_at AS scheduledAt,recorded_at AS recordedAt FROM backup_checkpoints ORDER BY day DESC LIMIT 1").toArray()[0];
+        return json({ type: "pitr", timeZone: "Europe/Skopje", schedule: "17:30", retentionDays: RETENTION_DAYS, latest: latest || null });
+      }
       if (path === "/api/system/mode" && method === "GET") {
         const setting = this.sql.exec(
           "SELECT setting_value,updated_at FROM system_settings WHERE setting_key=?",
@@ -266,7 +315,7 @@ export class EPodnesociStore {
         if (action === "members" && chatParts.length === 6 && method === "DELETE") {
           return this.removeChatMember(actor, conversationId, chatParts[5]);
         }
-        if (action === "messages" && method === "GET") return this.listChatMessages(actor, conversationId);
+        if (action === "messages" && method === "GET") return this.listChatMessages(actor, conversationId, url);
         if (action === "messages" && method === "POST") return await this.sendChatMessage(request, actor, conversationId);
         if (action === "read" && method === "POST") return this.markChatRead(actor, conversationId);
         if (action === "attachments" && method === "POST" && chatParts.length === 5) return await this.uploadChatAttachment(request, actor, conversationId);
@@ -406,7 +455,6 @@ export class EPodnesociStore {
   }
 
   async listRequests(actor, url) {
-    this.sql.exec("DELETE FROM requests WHERE created_at < ?", new Date(Date.now() - 30 * 86400000).toISOString());
     const search = cleanText(url.searchParams.get("q") || "", 120).toLocaleLowerCase();
     const sourceRole = url.searchParams.get("sourceRole") || "all";
     if (sourceRole !== "all" && !SOURCE_ROLES.has(sourceRole)) {
@@ -465,32 +513,62 @@ export class EPodnesociStore {
   }
 
 
+  nextMaintenanceTime(now) {
+    const day = currentSkopjeDate(new Date(now));
+    const today = backupTimeForDay(day);
+    const nextBackup = now < today ? today : backupTimeForDay(offsetDay(day, 1));
+    return Math.min(now + 60 * 60 * 1000, nextBackup);
+  }
+
   async ensureRetentionAlarm() {
-    if (await this.ctx.storage.getAlarm() === null) {
-      await this.ctx.storage.setAlarm(Date.now() + 60 * 60 * 1000);
-    }
+    const now = Date.now();
+    const next = this.nextMaintenanceTime(now);
+    const scheduled = await this.ctx.storage.getAlarm();
+    if (scheduled === null || scheduled > next) await this.ctx.storage.setAlarm(next);
+  }
+
+  async recordDailyBackup(now) {
+    const today = currentSkopjeDate(new Date(now));
+    const day = now >= backupTimeForDay(today) ? today : offsetDay(today, -1);
+    if (this.sql.exec("SELECT 1 FROM backup_checkpoints WHERE day=?", day).toArray().length) return;
+    const scheduled = backupTimeForDay(day);
+    // PITR includes SQL and KV attachments. This is a recovery point, not a
+    // separate exported database; never expose the bookmark to staff clients.
+    const bookmark = await this.ctx.storage.getBookmarkForTime(scheduled);
+    if (typeof bookmark !== "string" || !bookmark) throw new Error("Backup bookmark missing");
+    this.sql.exec("INSERT OR IGNORE INTO backup_checkpoints(day,scheduled_at,recorded_at,bookmark) VALUES(?,?,?,?)",
+      day, new Date(scheduled).toISOString(), new Date(now).toISOString(), bookmark);
   }
 
   async alarm() {
     const now = Date.now();
-    this.sql.exec("DELETE FROM requests WHERE created_at < ?", new Date(now - 30 * 86400000).toISOString());
-    const chatCutoff = new Date(now - 7 * 86400000).toISOString();
-    const expiredMessages = this.sql.exec("SELECT id,attachment_id,conversation_id FROM chat_messages WHERE created_at < ?", chatCutoff).toArray();
+    // Schedule before attempting I/O so a transient error cannot stop future runs.
+    await this.ctx.storage.setAlarm(this.nextMaintenanceTime(now));
+    // Never perform destructive retention if the recovery checkpoint failed.
+    await this.recordDailyBackup(now);
+    const cutoff = retentionCutoff(now);
+    // Preserve unresolved or approved-but-not-yet-forwarded requests, user
+    // accounts, settings and audit records. Finished operational requests expire.
+    this.sql.exec("INSERT OR IGNORE INTO offline_import_receipts(offline_id) SELECT offline_id FROM requests WHERE offline_id IS NOT NULL");
+    this.sql.exec("DELETE FROM requests WHERE status IN ('rejected','forwarded') AND updated_at < ?", cutoff);
+    const dateCutoff = offsetDay(currentSkopjeDate(new Date(now)), -RETENTION_DAYS);
+    this.sql.exec("DELETE FROM visit_bookings WHERE visit_date < ?", dateCutoff);
+    this.sql.exec("DELETE FROM visits WHERE visit_date < ?", dateCutoff);
+    const expiredMessages = this.sql.exec("SELECT id,attachment_id,conversation_id FROM chat_messages WHERE created_at < ?", cutoff).toArray();
     for (const message of expiredMessages) {
       if (message.attachment_id) await this.ctx.storage.delete(this.chatAttachmentKey(message.conversation_id, message.attachment_id));
     }
-    this.sql.exec("DELETE FROM chat_messages WHERE created_at < ?", chatCutoff);
+    this.sql.exec("DELETE FROM chat_messages WHERE created_at < ?", cutoff);
+    // Only remove empty stale direct conversations; group membership persists.
     const staleDirects = this.sql.exec(
-      "SELECT id FROM chat_conversations WHERE type='direct' AND updated_at < ?",
-      new Date(now - 7 * 86400000).toISOString(),
+      "SELECT id FROM chat_conversations c WHERE type='direct' AND updated_at < ? AND NOT EXISTS (SELECT 1 FROM chat_messages m WHERE m.conversation_id=c.id)", cutoff,
     ).toArray();
     for (const item of staleDirects) {
-      await this.deleteChatAttachments(item.id);
-      this.sql.exec("DELETE FROM chat_messages WHERE conversation_id=?", item.id);
+      this.sql.exec("DELETE FROM chat_read_state WHERE conversation_id=?", item.id);
       this.sql.exec("DELETE FROM chat_members WHERE conversation_id=?", item.id);
       this.sql.exec("DELETE FROM chat_conversations WHERE id=?", item.id);
     }
-    await this.ctx.storage.setAlarm(now + 60 * 60 * 1000);
+    this.sql.exec("DELETE FROM backup_checkpoints WHERE scheduled_at < ?", cutoff);
   }
 
   listChatUsers(actor) {
@@ -503,7 +581,7 @@ export class EPodnesociStore {
   }
 
   listChatConversations(actor) {
-    const cutoff = new Date(Date.now() - 7 * 86400000).toISOString();
+    const cutoff = retentionCutoff();
     const conversations = this.sql.exec(
       "SELECT c.id,c.type," +
       "CASE WHEN c.type='direct' THEN COALESCE((SELECT u.display_name FROM chat_members peer LEFT JOIN users u ON u.id=peer.user_id WHERE peer.conversation_id=c.id AND peer.user_id<>? LIMIT 1),'NGAD') ELSE c.title END AS title," +
@@ -666,6 +744,7 @@ export class EPodnesociStore {
     this.broadcastChat(conversationId, { type: "conversation", conversationId, action: "deleted" });
     await this.deleteChatAttachments(conversationId);
     this.sql.exec("DELETE FROM chat_messages WHERE conversation_id=?", conversationId);
+    this.sql.exec("DELETE FROM chat_read_state WHERE conversation_id=?", conversationId);
     this.sql.exec("DELETE FROM chat_members WHERE conversation_id=?", conversationId);
     this.sql.exec("DELETE FROM chat_conversations WHERE id=?", conversationId);
     this.sql.exec("INSERT INTO audit_events(actor_id,action,target_id) VALUES(?,?,?)", actor.id, "chat-group-delete", conversationId);
@@ -713,8 +792,8 @@ export class EPodnesociStore {
 
   async getChatAttachment(actor, conversationId, attachmentId) {
     if (!this.isChatMember(conversationId, actor.id)) return json({ error: "Немаш пристап до овој разговор." }, 403);
-    const row = this.sql.exec("SELECT attachment_name AS fileName,attachment_type AS fileType,attachment_size AS size FROM chat_messages WHERE conversation_id=? AND attachment_id=?",
-      conversationId, attachmentId).toArray()[0];
+    const row = this.sql.exec("SELECT attachment_name AS fileName,attachment_type AS fileType,attachment_size AS size FROM chat_messages WHERE conversation_id=? AND attachment_id=? AND created_at>=?",
+      conversationId, attachmentId, retentionCutoff()).toArray()[0];
     if (!row) return json({ error: "Прилогот не е пронајден." }, 404);
     const bytes = await this.ctx.storage.get(this.chatAttachmentKey(conversationId, attachmentId));
     if (!bytes) return json({ error: "Прилогот е истечен или не е пронајден." }, 404);
@@ -740,18 +819,23 @@ export class EPodnesociStore {
     return json({ ok: true, lastReadAt });
   }
 
-  async listChatMessages(actor, conversationId) {
+  async listChatMessages(actor, conversationId, url) {
     if (!this.isChatMember(conversationId, actor.id)) return json({ error: "Немаш пристап до овој разговор." }, 403);
-    const cutoff = new Date(Date.now() - 7 * 86400000).toISOString();
-    const expired = this.sql.exec("SELECT attachment_id FROM chat_messages WHERE conversation_id=? AND created_at < ?", conversationId, cutoff).toArray();
-    for (const row of expired) if (row.attachment_id) await this.ctx.storage.delete(this.chatAttachmentKey(conversationId, row.attachment_id));
-    this.sql.exec("DELETE FROM chat_messages WHERE conversation_id=? AND created_at < ?", conversationId, cutoff);
+    const cutoff = retentionCutoff();
+    const before = url?.searchParams.get("before");
+    const beforeId = url?.searchParams.get("beforeId");
+    if ((before || beforeId) && (!before || !beforeId || !Number.isFinite(Date.parse(before)) || beforeId.length > 80)) {
+      return json({ error: "Невалиден курсор за пораки." }, 400);
+    }
+    const cursor = before ? " AND (m.created_at < ? OR (m.created_at = ? AND m.id < ?))" : "";
+    const args = before ? [conversationId, cutoff, before, before, beforeId] : [conversationId, cutoff];
     const messages = this.sql.exec(
       "SELECT m.id,m.sender_id AS senderId,COALESCE(u.display_name,CASE WHEN m.sender_id='ngad' THEN 'NGAD' ELSE 'Корисник' END) AS senderName,m.body,m.created_at AS createdAt," +
       "m.attachment_id AS attachmentId,m.attachment_name AS attachmentName,m.attachment_type AS attachmentType,m.attachment_size AS attachmentSize " +
-      "FROM chat_messages m LEFT JOIN users u ON u.id=m.sender_id WHERE m.conversation_id=? AND m.created_at>=? ORDER BY m.created_at DESC LIMIT 200",
-      conversationId, cutoff).toArray().reverse();
-    return json({ messages });
+      "FROM chat_messages m LEFT JOIN users u ON u.id=m.sender_id WHERE m.conversation_id=? AND m.created_at>=?" + cursor + " ORDER BY m.created_at DESC,m.id DESC LIMIT 201",
+      ...args).toArray();
+    const hasMore = messages.length > 200;
+    return json({ messages: messages.slice(0,200).reverse(), hasMore, cutoff });
   }
 
   async sendChatMessage(request, actor, conversationId) {
@@ -821,7 +905,7 @@ export class EPodnesociStore {
       return json({ error: "Пополнете ги задолжителните податоци, прашањата и податокот за еднократната посета." }, 400);
     }
     if (offlineId) {
-      const alreadyUploaded = this.sql.exec("SELECT id FROM requests WHERE offline_id=?", offlineId).toArray()[0];
+      const alreadyUploaded = this.sql.exec("SELECT offline_id FROM offline_import_receipts WHERE offline_id=?", offlineId).toArray()[0];
       if (alreadyUploaded) return json({ duplicate: true });
     }
     const typeLabels = { molba: "Молба", baranje: "Барање", other: "Друго барање" };
@@ -839,6 +923,7 @@ export class EPodnesociStore {
       oneTimeVisit && !noPreviousOneTimeVisit ? lastOneTimeVisit : null,
       offlineId || null, offlineCreatedAt || null,
     );
+    if (offlineId) this.sql.exec("INSERT OR IGNORE INTO offline_import_receipts(offline_id) VALUES(?)", offlineId);
     this.sql.exec("INSERT INTO audit_events(actor_id,action,target_id) VALUES(?,?,?)", actor.id, "submit-request", id);
     return json({ id, requestNumber, status: "pending_director" }, 201);
   }
@@ -893,8 +978,8 @@ export class EPodnesociStore {
       return json({ error: "Избери календарски период до 32 дена." }, 400);
     }
     const visits = this.sql.exec(
-      "SELECT id,visit_date AS date,group_number AS groupNumber,visit_type AS type,time_text AS time,details,updated_by_name AS updatedBy,updated_at AS updatedAt FROM visits WHERE visit_date>=? AND visit_date<=? ORDER BY visit_date,CASE WHEN visit_type='group' THEN 0 ELSE 1 END,group_number,time_text",
-      from, to,
+      "SELECT id,visit_date AS date,group_number AS groupNumber,visit_type AS type,time_text AS time,details,created_by_name AS createdBy,updated_by_name AS updatedBy,updated_at AS updatedAt FROM visits WHERE visit_date>=? AND visit_date<=? ORDER BY visit_date,CASE WHEN visit_type='group' THEN 0 ELSE 1 END,group_number,time_text",
+      [from, offsetDay(currentSkopjeDate(), -RETENTION_DAYS)].sort().at(-1), to,
     ).toArray();
     return json({ visits });
   }
@@ -911,8 +996,8 @@ export class EPodnesociStore {
       return json({ error: "Избери календарски период до 32 дена." }, 400);
     }
     const bookings = this.sql.exec(
-      "SELECT id,visit_date AS date,group_number AS groupNumber,table_number AS tableNumber,booking_name AS bookingName,booking_id_number AS bookingIdNumber,visited_person_name AS visitedPersonName,sector,wing,one_time_visit AS oneTimeVisit,created_by_name AS createdBy,created_at AS createdAt,updated_at AS updatedAt FROM visit_bookings WHERE visit_date>=? AND visit_date<=? ORDER BY visit_date,group_number,table_number",
-      from, to,
+      "SELECT id,visit_date AS date,group_number AS groupNumber,table_number AS tableNumber,booking_name AS bookingName,booking_id_number AS bookingIdNumber,visited_person_name AS visitedPersonName,sector,wing,one_time_visit AS oneTimeVisit,created_by_name AS createdBy,created_by AS createdById,COALESCE(updated_by_name,created_by_name) AS updatedBy,created_at AS createdAt,updated_at AS updatedAt FROM visit_bookings WHERE visit_date>=? AND visit_date<=? ORDER BY visit_date,group_number,table_number",
+      [from, offsetDay(currentSkopjeDate(), -RETENTION_DAYS)].sort().at(-1), to,
     ).toArray().map((row) => ({ ...row, oneTimeVisit: !!row.oneTimeVisit }));
     return json({ bookings });
   }
@@ -933,6 +1018,7 @@ export class EPodnesociStore {
       return json({ error: "Датумот не е валиден." }, 400);
     }
     if (date < currentSkopjeDate()) return json({ error: "Не може да резервираш посета за датум што поминал." }, 400);
+    if (date < offsetDay(currentSkopjeDate(), -RETENTION_DAYS)) return json({ error: "Датумот е надвор од периодот за чување." }, 400);
     const weekday = new Date(date + "T00:00:00Z").getUTCDay();
     const maxGroup = weekday === 0 || weekday === 6 ? 3 : 1;
     if (!Number.isInteger(groupNumber) || groupNumber < 1 || groupNumber > maxGroup) {
@@ -951,26 +1037,26 @@ export class EPodnesociStore {
       const existing = this.sql.exec("SELECT id,visit_date AS date,group_number AS groupNumber,table_number AS tableNumber FROM visit_bookings WHERE id=?", id).toArray()[0];
       if (!existing) return json({ error: "Резервацијата не е пронајдена." }, 404);
       this.sql.exec(
-        "UPDATE visit_bookings SET booking_name=?,booking_id_number=?,visited_person_name=?,sector=?,wing=?,one_time_visit=?,created_by=?,created_by_name=?,updated_at=? WHERE id=?",
+        "UPDATE visit_bookings SET booking_name=?,booking_id_number=?,visited_person_name=?,sector=?,wing=?,one_time_visit=?,updated_by=?,updated_by_name=?,updated_at=? WHERE id=?",
         bookingName, bookingIdNumber, visitedPersonName, sector, wing, oneTimeVisit ? 1 : 0, actor.id, actorName, now, id,
       );
       this.sql.exec("INSERT INTO audit_events(actor_id,action,target_id) VALUES(?,?,?)", actor.id, "edit-visit-booking", id);
       this.broadcastVisits({ type: "visits.changed", booking: true, id, date: existing.date, changedAt: now });
       const booking = this.sql.exec(
-        "SELECT id,visit_date AS date,group_number AS groupNumber,table_number AS tableNumber,booking_name AS bookingName,booking_id_number AS bookingIdNumber,visited_person_name AS visitedPersonName,sector,wing,one_time_visit AS oneTimeVisit,created_by_name AS createdBy,created_at AS createdAt,updated_at AS updatedAt FROM visit_bookings WHERE id=?",
+        "SELECT id,visit_date AS date,group_number AS groupNumber,table_number AS tableNumber,booking_name AS bookingName,booking_id_number AS bookingIdNumber,visited_person_name AS visitedPersonName,sector,wing,one_time_visit AS oneTimeVisit,created_by_name AS createdBy,created_by AS createdById,COALESCE(updated_by_name,created_by_name) AS updatedBy,created_at AS createdAt,updated_at AS updatedAt FROM visit_bookings WHERE id=?",
         id,
       ).toArray()[0];
       return json({ booking: { ...booking, oneTimeVisit: !!booking.oneTimeVisit } });
     }
 
-    for (let tableNumber = 1; tableNumber <= 12; tableNumber += 1) {
+    for (let tableNumber = 1; tableNumber <= VISIT_CAPACITY; tableNumber += 1) {
       const id = crypto.randomUUID();
       this.sql.exec(
         "INSERT INTO visit_bookings(id,visit_date,group_number,table_number,booking_name,booking_id_number,visited_person_name,sector,wing,one_time_visit,created_by,created_by_name,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(visit_date,group_number,table_number) DO NOTHING",
         id, date, groupNumber, tableNumber, bookingName, bookingIdNumber, visitedPersonName, sector, wing, oneTimeVisit ? 1 : 0, actor.id, actorName, now, now,
       );
       const booking = this.sql.exec(
-        "SELECT id,visit_date AS date,group_number AS groupNumber,table_number AS tableNumber,booking_name AS bookingName,booking_id_number AS bookingIdNumber,visited_person_name AS visitedPersonName,sector,wing,one_time_visit AS oneTimeVisit,created_by_name AS createdBy,created_at AS createdAt,updated_at AS updatedAt FROM visit_bookings WHERE id=?",
+        "SELECT id,visit_date AS date,group_number AS groupNumber,table_number AS tableNumber,booking_name AS bookingName,booking_id_number AS bookingIdNumber,visited_person_name AS visitedPersonName,sector,wing,one_time_visit AS oneTimeVisit,created_by_name AS createdBy,created_by AS createdById,COALESCE(updated_by_name,created_by_name) AS updatedBy,created_at AS createdAt,updated_at AS updatedAt FROM visit_bookings WHERE id=?",
         id,
       ).toArray()[0];
       if (booking) {
@@ -979,7 +1065,7 @@ export class EPodnesociStore {
         return json({ booking: { ...booking, oneTimeVisit: !!booking.oneTimeVisit } }, 201);
       }
     }
-    return json({ error: "Сите 12 маси за оваа група се резервирани." }, 409);
+    return json({ error: "Сите 16 маси за оваа група се резервирани." }, 409);
   }
 
   deleteVisitBooking(actor, id) {
@@ -1001,6 +1087,7 @@ export class EPodnesociStore {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(Date.parse(date + "T00:00:00Z")) || new Date(date + "T00:00:00Z").toISOString().slice(0, 10) !== date) {
       return json({ error: "Датумот не е валиден." }, 400);
     }
+    if (date < offsetDay(currentSkopjeDate(), -RETENTION_DAYS)) return json({ error: "Датумот е надвор од периодот за чување." }, 400);
     const weekday = new Date(date + "T00:00:00Z").getUTCDay();
     const maxGroup = weekday === 0 || weekday === 6 ? 3 : 1;
     if (type === "group") {
@@ -1009,7 +1096,7 @@ export class EPodnesociStore {
       }
     } else if (type === "free_viewing" && groupNumber === null) {
       const count = this.sql.exec("SELECT COUNT(*) AS count FROM visits WHERE visit_date=? AND visit_type='free_viewing'", date).toArray()[0]?.count || 0;
-      if (!body?.id && Number(count) >= 20) return json({ error: "Достигнат е дневниот лимит за слободни видувања." }, 400);
+      if (!body?.id && Number(count) >= VISIT_CAPACITY) return json({ error: "Достигнат е дневниот лимит за слободни видувања." }, 400);
     } else {
       return json({ error: "Избраниот тип на посета не е валиден." }, 400);
     }
@@ -1029,18 +1116,18 @@ export class EPodnesociStore {
       if (existing) {
         this.sql.exec("UPDATE visits SET time_text=?,details=?,updated_by=?,updated_by_name=?,updated_at=? WHERE id=?", time, details, actor.id, actorName, now, id);
       } else {
-        this.sql.exec("INSERT INTO visits(id,visit_date,group_number,visit_type,time_text,details,updated_by,updated_by_name,updated_at) VALUES(?,?,?,'group',?,?,?,?,?)", id, date, groupNumber, time, details, actor.id, actorName, now);
+        this.sql.exec("INSERT INTO visits(id,visit_date,group_number,visit_type,time_text,details,updated_by,updated_by_name,updated_at,created_by,created_by_name) VALUES(?,?,?,'group',?,?,?,?,?,?,?)", id, date, groupNumber, time, details, actor.id, actorName, now, actor.id, actorName);
       }
     } else {
       if (existing) {
         this.sql.exec("UPDATE visits SET time_text=?,details=?,updated_by=?,updated_by_name=?,updated_at=? WHERE id=?", time, details, actor.id, actorName, now, id);
       } else {
-        this.sql.exec("INSERT INTO visits(id,visit_date,group_number,visit_type,time_text,details,updated_by,updated_by_name,updated_at) VALUES(?,?,NULL,'free_viewing',?,?,?,?,?)", id, date, time, details, actor.id, actorName, now);
+        this.sql.exec("INSERT INTO visits(id,visit_date,group_number,visit_type,time_text,details,updated_by,updated_by_name,updated_at,created_by,created_by_name) VALUES(?,?,NULL,'free_viewing',?,?,?,?,?,?,?)", id, date, time, details, actor.id, actorName, now, actor.id, actorName);
       }
     }
     this.sql.exec("INSERT INTO audit_events(actor_id,action,target_id) VALUES(?,?,?)", actor.id, "save-visit", id);
     this.broadcastVisits({ type: "visits.changed", id, date, changedAt: now });
-    return json({ id, date, type, groupNumber, time, details, updatedBy: actorName, updatedAt: now }, existing ? 200 : 201);
+    return json({ id, date, type, groupNumber, time, details, createdBy: existing?.created_by_name || actorName, updatedBy: actorName, updatedAt: now }, existing ? 200 : 201);
   }
 
   deleteVisit(actor, id) {
@@ -1073,6 +1160,13 @@ export class EPodnesociStore {
 }
 
 export default {
+  async scheduled(_event, env, ctx) {
+    const id = env.APP_STORE.idFromName("zdnp-e-podnesoci");
+    ctx.waitUntil((async () => {
+      const response = await env.APP_STORE.get(id).fetch("https://maintenance.internal/internal/daily-maintenance", { method: "POST" });
+      if (!response.ok) throw new Error("Daily maintenance failed: " + response.status);
+    })());
+  },
   async fetch(request, env) {
     const url = new URL(request.url);
     if (url.pathname === "/api/health" && request.method === "GET") {

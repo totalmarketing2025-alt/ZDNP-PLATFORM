@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { DatabaseSync } from "node:sqlite";
-import { EPodnesociStore, PBKDF2_ITERATIONS } from "../src/worker.js";
+import { EPodnesociStore, PBKDF2_ITERATIONS, backupTimeForDay } from "../src/worker.js";
 
 class SqlStorage {
   constructor() {
@@ -30,6 +30,7 @@ function makeStore() {
     storage: {
       sql,
       getAlarm: async () => alarmAt,
+      getBookmarkForTime: async (time) => "test-bookmark-" + time,
       setAlarm: async (value) => { alarmAt = value; },
       put: async (key, value) => { objects.set(key, value); },
       get: async (key) => objects.get(key) || null,
@@ -455,7 +456,7 @@ test("duplicate usernames return HTTP 409 and do not escape the Worker error han
   assert.match(result.error, /веќе постои/i);
 });
 
-test("visit bookings reserve twelve tables per group and support shared edits", async () => {
+test("visit bookings reserve sixteen tables per group and support shared edits", async () => {
   const store = makeStore();
   const cookie = await loginAsNgad(store);
   const nextDay = (weekday) => {
@@ -486,9 +487,19 @@ test("visit bookings reserve twelve tables per group and support shared edits", 
   assert.equal(firstBody.booking.wing, "Wing 2");
   assert.equal(firstBody.booking.oneTimeVisit, true);
 
+  assert.equal(firstBody.booking.createdBy, "NGAD");
+  const staffCreated = await send(store, "/api/users", { method: "POST", cookie, body: {
+    username: "visit.staff", displayName: "Visit Staff", role: "visitation", password: "simulation-visit-password-123",
+  } });
+  assert.equal(staffCreated.status, 201);
+  const staffLogin = await send(store, "/api/login", { method: "POST", body: {
+    username: "visit.staff", password: "simulation-visit-password-123",
+  } });
+  const staffCookie = /sid=[a-f0-9]{64}/.exec(staffLogin.headers.get("set-cookie") || "")?.[0];
+  assert.ok(staffCookie);
   const edited = await send(store, "/api/visit-bookings", {
     method: "POST",
-    cookie,
+    cookie: staffCookie,
     body: { ...payload, id: firstBody.booking.id, bookingName: "Edited Visitor", oneTimeVisit: false },
   });
   const editedBody = await edited.json();
@@ -496,6 +507,8 @@ test("visit bookings reserve twelve tables per group and support shared edits", 
   assert.equal(editedBody.booking.tableNumber, 1);
   assert.equal(editedBody.booking.bookingName, "Edited Visitor");
   assert.equal(editedBody.booking.oneTimeVisit, false);
+  assert.equal(editedBody.booking.createdBy, "NGAD");
+  assert.equal(editedBody.booking.updatedBy, "Visit Staff");
 
   const invalidWeekdayGroup = await send(store, "/api/visit-bookings", {
     method: "POST", cookie, body: { ...payload, date: tuesday, groupNumber: 2 },
@@ -509,7 +522,7 @@ test("visit bookings reserve twelve tables per group and support shared edits", 
   assert.equal(pastBooking.status, 400);
 
   const weekendGroup3 = { ...payload, date: sunday, groupNumber: 3, oneTimeVisit: false };
-  for (let table = 1; table <= 12; table += 1) {
+  for (let table = 1; table <= 16; table += 1) {
     const response = await send(store, "/api/visit-bookings", { method: "POST", cookie, body: weekendGroup3 });
     const result = await response.json();
     assert.equal(response.status, 201, JSON.stringify(result));
@@ -518,13 +531,15 @@ test("visit bookings reserve twelve tables per group and support shared edits", 
   }
   const full = await send(store, "/api/visit-bookings", { method: "POST", cookie, body: weekendGroup3 });
   assert.equal(full.status, 409);
-  assert.match((await full.json()).error, /12 маси/);
+  assert.match((await full.json()).error, /16 маси/);
 
   const listed = await send(store, `/api/visit-bookings?from=${saturday}&to=${sunday}`, { cookie });
   const bookings = (await listed.json()).bookings;
-  assert.equal(bookings.length, 13);
+  assert.equal(bookings.length, 17);
   assert.equal(bookings[0].sector, "Sector A");
   assert.equal(bookings[0].wing, "Wing 2");
+  assert.equal(bookings[0].createdBy, "NGAD");
+  assert.equal(bookings[0].updatedBy, "Visit Staff");
 
   const deleted = await send(store, "/api/visit-bookings/" + firstBody.booking.id, { method: "DELETE", cookie, body: {} });
   assert.equal(deleted.status, 200);
@@ -791,14 +806,14 @@ test("chat attachment limit accepts exactly 10 MiB and rejects larger or empty f
   assert.equal(overLimit.status, 413, "attachments larger than 10 MiB are rejected");
 });
 
-test("retention alarm deletes requests after 30 days and chat content after 7 days", async () => {
+test("retention removes completed operational records and chat content after 30 days", async () => {
   const store = makeStore();
   const now = Date.now();
   const iso = (daysAgo) => new Date(now - daysAgo * 86400000).toISOString();
 
   store.sql.exec(
     "INSERT INTO requests(id,request_number,created_by,title,body,status,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)",
-    "request-old", "EP-OLD", "user-a", "Old request", "Content", "approved", iso(31), iso(31),
+    "request-old", "EP-OLD", "user-a", "Old request", "Content", "forwarded", iso(31), iso(31),
   );
   store.sql.exec(
     "INSERT INTO requests(id,request_number,created_by,title,body,status,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)",
@@ -811,26 +826,36 @@ test("retention alarm deletes requests after 30 days and chat content after 7 da
   );
   store.sql.exec(
     "INSERT INTO chat_conversations(id,type,title,direct_key,created_by,created_at,updated_at) VALUES(?,?,?,?,?,?,?)",
-    "direct-expired", "direct", "", "user-a:user-b", "user-a", iso(9), iso(8),
+    "direct-expired", "direct", "", "user-a:user-b", "user-a", iso(35), iso(32),
   );
   store.sql.exec(
     "INSERT INTO chat_messages(id,conversation_id,sender_id,body,created_at,attachment_id,attachment_name,attachment_type,attachment_size) VALUES(?,?,?,?,?,?,?,?,?)",
-    "message-expired", "group-retained", "user-a", "Expired", iso(8), "expired-file", "expired.txt", "text/plain", 7,
+    "message-expired", "group-retained", "user-a", "Expired", iso(31), "expired-file", "expired.txt", "text/plain", 7,
   );
   await store.ctx.storage.put("chat-attachment:group-retained:expired-file", new TextEncoder().encode("expired"));
   store.sql.exec(
     "INSERT INTO chat_messages(id,conversation_id,sender_id,body,created_at) VALUES(?,?,?,?,?)",
-    "message-current", "group-retained", "user-a", "Current", iso(6),
+    "message-current", "group-retained", "user-a", "Current", iso(29),
   );
   store.sql.exec(
     "INSERT INTO chat_messages(id,conversation_id,sender_id,body,created_at) VALUES(?,?,?,?,?)",
-    "message-direct-expired", "direct-expired", "user-a", "Expired direct", iso(8),
+    "message-direct-expired", "direct-expired", "user-a", "Expired direct", iso(31),
   );
 
+  store.sql.exec("INSERT INTO requests(id,request_number,created_by,title,body,status,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)",
+    "request-pending", "EP-PENDING", "user-a", "Unresolved", "Content", "pending_director", iso(40), iso(40));
+  const visitDate = days => iso(days).slice(0,10);
+  for (const [id, date] of [["old-visit", visitDate(32)], ["new-visit", visitDate(2)], ["future-visit", visitDate(-60)]]) {
+    store.sql.exec("INSERT INTO visits(id,visit_date,visit_type,updated_by,updated_by_name,updated_at) VALUES(?,?,?,?,?,?)",
+      id,date,"free_viewing","ngad","NGAD",iso(35));
+    store.sql.exec("INSERT INTO visit_bookings(id,visit_date,group_number,table_number,booking_name,booking_id_number,visited_person_name,created_by,created_by_name,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+      id,date,1,1,"Visit","123","Person","ngad","NGAD",iso(35),iso(35));
+  }
   await store.alarm();
 
   const requestIds = store.sql.exec("SELECT id FROM requests").toArray().map((row) => row.id);
-  assert.deepEqual(requestIds, ["request-recent"]);
+  assert.deepEqual(requestIds.sort(), ["request-pending", "request-recent"]);
+  for (const table of ["visits","visit_bookings"]) assert.deepEqual(store.sql.exec("SELECT id FROM " + table + " ORDER BY id").toArray().map(r=>r.id), ["future-visit","new-visit"]);
   const groupMessages = store.sql.exec(
     "SELECT id FROM chat_messages WHERE conversation_id='group-retained'",
   ).toArray().map((row) => row.id);
@@ -839,4 +864,83 @@ test("retention alarm deletes requests after 30 days and chat content after 7 da
     "the retention alarm must remove expired attachment bytes as well as message metadata");
   const conversations = store.sql.exec("SELECT id FROM chat_conversations").toArray().map((row) => row.id);
   assert.deepEqual(conversations, ["group-retained"], "stale direct conversations are removed while groups remain");
+});
+
+test("backup checkpoint uses Skopje civil time and is idempotent", async () => {
+  assert.equal(new Date(backupTimeForDay("2026-12-24")).toISOString(), "2026-12-24T16:30:00.000Z");
+  assert.equal(new Date(backupTimeForDay("2026-07-24")).toISOString(), "2026-07-24T15:30:00.000Z");
+  const store = makeStore();
+  const scheduled = Date.parse("2026-12-24T16:30:00Z");
+  assert.equal(store.nextMaintenanceTime(scheduled - 10000), scheduled);
+  await store.recordDailyBackup(scheduled - 1000);
+  await store.recordDailyBackup(scheduled + 1000);
+  await store.recordDailyBackup(scheduled + 10000);
+  const rows = store.sql.exec("SELECT * FROM backup_checkpoints ORDER BY day").toArray();
+  assert.equal(rows.length, 2);
+  assert.equal(rows[1].day, "2026-12-24");
+  assert.equal(rows[1].scheduled_at, "2026-12-24T16:30:00.000Z");
+  assert.ok(rows[1].bookmark);
+  const cookie = await loginAsNgad(store);
+  const response = await send(store, "/api/system/backup", { cookie });
+  assert.equal(response.status, 200);
+  const status = await response.json();
+  assert.equal(status.latest.day,"2026-12-24");
+  assert.equal(status.latest.bookmark,undefined);
+});
+
+test("failed daily recovery point prevents destructive retention and schedules a retry", async () => {
+  const store = makeStore();
+  store.ctx.storage.getBookmarkForTime = async () => { throw new Error("simulated backup failure"); };
+  store.sql.exec("INSERT INTO chat_messages(id,conversation_id,sender_id,body,created_at) VALUES(?,?,?,?,?)",
+    "old","c","u","old",new Date(Date.now() - 32*86400000).toISOString());
+  await assert.rejects(store.alarm(), /simulated backup failure/);
+  assert.ok(await store.ctx.storage.getAlarm());
+  assert.equal(store.sql.exec("SELECT id FROM chat_messages").toArray().length,1);
+});
+
+test("sixteen free viewings are allowed, edits still work when full", async () => {
+  const store = makeStore();
+  const cookie = await loginAsNgad(store);
+  const date = new Date(Date.now()+2*86400000).toISOString().slice(0,10);
+  const body = { date, type:"free_viewing", time:"11:00", details:"Simulation" };
+  let id;
+  for(let i=0;i<16;i++) {
+    const response = await send(store,"/api/visits",{method:"POST",cookie,body});
+    assert.equal(response.status,201);
+    id=(await response.json()).id;
+  }
+  assert.equal((await send(store,"/api/visits",{method:"POST",cookie,body})).status,400);
+  assert.equal((await send(store,"/api/visits",{method:"POST",cookie,body:{...body,id,details:"Edited"}})).status,200);
+});
+
+test("expired attachment cannot be downloaded even before maintenance runs", async () => {
+  const store = makeStore();
+  const now = Date.now();
+  store.sql.exec("INSERT INTO chat_members(conversation_id,user_id,joined_at) VALUES(?,?,?)","c","ngad",new Date(now).toISOString());
+  store.sql.exec("INSERT INTO chat_messages(id,conversation_id,sender_id,body,created_at,attachment_id,attachment_name,attachment_type,attachment_size) VALUES(?,?,?,?,?,?,?,?,?)",
+    "m","c","ngad","old",new Date(now-31*86400000).toISOString(),"file","old.txt","text/plain",3);
+  await store.ctx.storage.put("chat-attachment:c:file",new Uint8Array([1,2,3]));
+  const cookie=await loginAsNgad(store);
+  assert.equal((await send(store,"/api/chat/conversations/c/attachments/file",{cookie})).status,404);
+});
+
+test("chat history paginates past 200 messages within 30 days without duplicates", async () => {
+  const store = makeStore();
+  const cookie = await loginAsNgad(store);
+  const now = Date.now();
+  const stamp = new Date(now-20*86400000).toISOString();
+  store.sql.exec("INSERT INTO chat_members(conversation_id,user_id,joined_at) VALUES(?,?,?)","page","ngad",stamp);
+  for (let i=0;i<205;i++) {
+    store.sql.exec("INSERT INTO chat_messages(id,conversation_id,sender_id,body,created_at) VALUES(?,?,?,?,?)",
+      String(i).padStart(4,"0"),"page","ngad","Simulation",stamp);
+  }
+  const result = await send(store,"/api/chat/conversations/page/messages",{cookie});
+  const first = await result.json();
+  assert.equal(first.messages.length,200);
+  assert.equal(first.hasMore,true);
+  const boundary=first.messages[0];
+  const second=await (await send(store,"/api/chat/conversations/page/messages?"+new URLSearchParams({before:boundary.createdAt,beforeId:boundary.id}),{cookie})).json();
+  assert.equal(second.messages.length,5);
+  assert.equal(second.hasMore,false);
+  assert.equal(new Set([...first.messages,...second.messages].map(m=>m.id)).size,205);
 });

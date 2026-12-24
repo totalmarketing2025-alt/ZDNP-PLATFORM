@@ -53,6 +53,8 @@ String? normalizeInstitutionSector(Object? raw) {
 }
 const sourceRoles = {'closed_unit', 'open_unit', 'semi_open_unit', 'female_unit', 'internal_clinic'};
 const receiverRoles = {'main_gate', 'visitation'};
+const refreshInterval = Duration(seconds: 5);
+const visitCapacity = 16;
 
 String formatLocalTimestamp(Object? value) {
   if (value is! String || value.isEmpty) return '';
@@ -359,7 +361,11 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
   WebSocket? chatNotificationSocket;
   StreamSubscription<dynamic>? chatNotificationSubscription;
   Timer? chatNotificationReconnect;
-  Timer? lanVisualModeRefresh;
+  Timer? dashboardRefresh;
+  bool dashboardLoadInFlight = false;
+  bool dashboardReloadPending = false;
+  bool unreadLoadInFlight = false;
+  String? backupDate;
   bool lanVisualModeEnabled = false;
   bool updatingLanVisualMode = false;
   bool refreshingLanVisualMode = false;
@@ -390,10 +396,14 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
     _loadUnreadChats();
     _connectChatNotifications();
     _refreshLanVisualMode();
-    lanVisualModeRefresh = Timer.periodic(
-      const Duration(seconds: 20),
-      (_) => _refreshLanVisualMode(),
-    );
+    dashboardRefresh = Timer.periodic(refreshInterval, (_) {
+      if (!mounted || ModalRoute.of(context)?.isCurrent == false) return;
+      _loadUnreadChats();
+      _refreshLanVisualMode();
+      if (!showVisits && !searchingRequests && requestSearchTimer?.isActive != true) {
+        load(silent: true);
+      }
+    });
     if (widget.user['mustChangePassword'] == true) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted && !promptedPassword) {
@@ -409,6 +419,15 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
     refreshingLanVisualMode = true;
     try {
       final mode = await widget.api.systemMode();
+      if (admin) {
+        try {
+          final backup = await widget.api.backupStatus();
+          final latest = backup['latest'];
+          if (mounted) setState(() => backupDate = latest is Map ? latest['day']?.toString() : null);
+        } catch (_) {
+          if (mounted) setState(() => backupDate = null);
+        }
+      }
       if (mounted) {
         final enabled = mode['lanEnabled'] == true;
         if (enabled != lanVisualModeEnabled) {
@@ -473,6 +492,8 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
   }
 
   Future<void> _loadUnreadChats() async {
+    if (unreadLoadInFlight) return;
+    unreadLoadInFlight = true;
     try {
       final items = await widget.api.chatConversations();
       final total = items.fold<int>(0, (sum, raw) {
@@ -482,7 +503,7 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
       if (mounted && total != unreadChatCount) {
         setState(() => unreadChatCount = total);
       }
-    } catch (_) {}
+    } catch (_) {} finally { unreadLoadInFlight = false; }
   }
 
   Future<void> _connectChatNotifications() async {
@@ -515,27 +536,55 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
     chatNotificationReconnect?.cancel();
     chatNotificationSubscription?.cancel();
     chatNotificationSocket?.close();
-    _loadUnreadChats();
-    _refreshLanVisualMode();
+    manualRefresh();
     _connectChatNotifications();
   }
 
-  Future<void> load() async {
-    setState(() { loading = true; error = null; });
-    try {
-      if (admin) users = await widget.api.users();
-      requests = await widget.api.requests(
-        search: requestSearchController.text,
-        sourceRole: selectedRequestGroup,
-      );
-      requestSearchError = null;
-    } on ApiException catch (e) {
-      error = e.message;
-    } catch (_) {
-      error = 'Не можам да ги вчитам податоците.';
-    } finally {
-      if (mounted) setState(() => loading = false);
+  Future<void> load({bool silent = false}) async {
+    if (!mounted) return;
+    if (dashboardLoadInFlight) {
+      if (!silent) dashboardReloadPending = true;
+      return;
     }
+    dashboardLoadInFlight = true;
+    final generation = requestSearchGeneration;
+    final query = requestSearchController.text;
+    final group = selectedRequestGroup;
+    if (!silent) setState(() { if (requests.isEmpty) loading = true; error = null; });
+    try {
+      final nextUsers = admin ? await widget.api.users() : users;
+      final next = await widget.api.requests(search: query, sourceRole: group);
+      if (!mounted) return;
+      setState(() {
+        users = nextUsers;
+        if (generation == requestSearchGeneration &&
+            query == requestSearchController.text && group == selectedRequestGroup) {
+          requests = next;
+          requestSearchError = null;
+        }
+        error = null;
+      });
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+        error = e is ApiException ? e.message : 'Не можам да ги вчитам податоците.';
+        if (e is ApiException && e.statusCode == 401) { requests = const []; users = const []; }
+        });
+      }
+    } finally {
+      dashboardLoadInFlight = false;
+      if (mounted) {
+        setState(() => loading = false);
+        if (dashboardReloadPending) {
+          dashboardReloadPending = false;
+          await load();
+        }
+      }
+    }
+  }
+
+  Future<void> manualRefresh() async {
+    await Future.wait([load(), _loadUnreadChats(), _refreshLanVisualMode()]);
   }
 
   void scheduleRequestSearch() {
@@ -580,7 +629,7 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
     chatNotificationReconnect?.cancel();
     chatNotificationSubscription?.cancel();
     chatNotificationSocket?.close();
-    lanVisualModeRefresh?.cancel();
+    dashboardRefresh?.cancel();
     requestSearchController.dispose();
     super.dispose();
   }
@@ -1371,6 +1420,7 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
                 ],
               ),
         actions: [
+          IconButton(tooltip: 'Освежи податоци', onPressed: manualRefresh, icon: const Icon(Icons.refresh)),
           IconButton(
             tooltip: unreadChatCount > 0 ? 'Внатрешен чат · $unreadChatCount непрочитани' : 'Внатрешен чат',
             onPressed: () => Navigator.of(context).push(
@@ -1422,7 +1472,7 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 1050),
           child: RefreshIndicator(
-            onRefresh: load,
+            onRefresh: manualRefresh,
             child: ListView(
               padding: const EdgeInsets.all(20),
               children: [
@@ -1443,6 +1493,11 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
                 ),
                 const SizedBox(height: 12),
                 lanVisualModeCard(),
+                if (admin) Card(child: ListTile(
+                  leading: const Icon(Icons.backup_outlined),
+                  title: const Text('Дневна резервна точка · 17:30'),
+                  subtitle: Text(backupDate == null ? 'Нема потврдена резервна точка' : 'Последна потврдена точка: $backupDate (Скопје)'),
+                )),
                 visitsTile(),
                 const SizedBox(height: 12),
                 if (admin || source)
@@ -1473,8 +1528,8 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
                   const Padding(
                     padding: EdgeInsets.all(36),
                     child: Center(child: CircularProgressIndicator()),
-                  )
-                else if (error != null)
+                  ),
+                if (error != null)
                   Card(
                     child: ListTile(
                       title: const Text('Податоците не се достапни'),
@@ -1482,12 +1537,12 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
                       trailing: IconButton(
                           onPressed: load, icon: const Icon(Icons.refresh)),
                     ),
-                  )
-                else ...[
+                  ),
+                if (!loading) ...[
                   if (admin) userDirectory(),
                   const Padding(
                     padding: EdgeInsets.only(bottom: 10),
-                    child: Text('Молбите и барањата се чуваат 30 дена.'),
+                    child: Text('Завршените поднесоци се чуваат 30 дена; активните остануваат до обработка.'),
                   ),
                   requestSearchPanel(),
                   if (source) sectorRequestStatusPanel(),
@@ -1538,7 +1593,7 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
           ),
           title: const Text('Посети', style: TextStyle(fontWeight: FontWeight.w700)),
           subtitle: const Text(
-            'Отвори календар во живо · 12 маси и групи според денот',
+            'Отвори календар во живо · 16 маси и групи според денот',
           ),
           trailing: const Icon(Icons.chevron_right),
           onTap: () => setState(() => showVisits = true),
@@ -2071,15 +2126,17 @@ class _VisitsCalendarState extends State<VisitsCalendar> {
   ];
   late DateTime weekStart;
   DateTime serverToday = DateTime.now();
-  bool serverDateLoaded = false;
   List<dynamic> visits = const [];
   List<dynamic> visitBookings = const [];
   bool loadingVisits = true;
+  bool visitLoaded = false;
   bool live = false;
   String? visitsError;
   WebSocket? socket;
   StreamSubscription<dynamic>? socketSubscription;
   Timer? reconnectTimer;
+  Timer? visitRefreshTimer;
+  int visitRefreshGeneration = 0;
   int reconnectAttempt = 0;
   bool disposed = false;
 
@@ -2089,6 +2146,9 @@ class _VisitsCalendarState extends State<VisitsCalendar> {
     final today = DateTime.now();
     weekStart = DateTime(today.year, today.month, today.day - (today.weekday - 1));
     refreshVisits();
+    visitRefreshTimer = Timer.periodic(refreshInterval, (_) {
+      if (mounted && ModalRoute.of(context)?.isCurrent != false) refreshVisits(silent: true);
+    });
     connectLive();
   }
 
@@ -2117,41 +2177,38 @@ class _VisitsCalendarState extends State<VisitsCalendar> {
     return '${formatDate(weekStart)} – ${formatDate(end)}';
   }
 
-  Future<void> refreshVisits() async {
-    if (mounted) setState(() { loadingVisits = true; visitsError = null; });
+  Future<void> refreshVisits({bool silent = false}) async {
+    if (!mounted || (silent && loadingVisits)) return;
+    final generation = ++visitRefreshGeneration;
+    final requestedWeek = weekStart;
+    setState(() { loadingVisits = true; if (!silent) visitsError = null; });
     try {
       final serverDate = DateTime.parse(await widget.api.serverDate());
+      if (!mounted || generation != visitRefreshGeneration) return;
       final oldWeekMonday = DateTime(serverToday.year, serverToday.month,
           serverToday.day - serverToday.weekday + 1);
-      final currentWeekWasSelected = weekStart == oldWeekMonday;
-      final useServerWeek = !serverDateLoaded || currentWeekWasSelected;
       final serverWeekMonday = DateTime(serverDate.year, serverDate.month,
           serverDate.day - serverDate.weekday + 1);
-      if (mounted) {
-        setState(() {
-          serverToday = DateTime(serverDate.year, serverDate.month, serverDate.day);
-          serverDateLoaded = true;
-          if (useServerWeek) weekStart = serverWeekMonday;
-        });
-      }
-      final from = dateKey(weekStart);
-      final to = dateKey(weekStart.add(const Duration(days: 6)));
+      final selectedWeek = requestedWeek == oldWeekMonday ? serverWeekMonday : requestedWeek;
+      setState(() {
+        serverToday = DateTime(serverDate.year, serverDate.month, serverDate.day);
+        weekStart = selectedWeek;
+      });
+      final from = dateKey(selectedWeek);
+      final to = dateKey(selectedWeek.add(const Duration(days: 6)));
       final results = await Future.wait([
         widget.api.visits(from: from, to: to),
         widget.api.visitBookings(from: from, to: to),
       ]);
-      if (mounted) {
-        setState(() {
-          visits = results[0];
-          visitBookings = results[1];
-        });
+      if (mounted && generation == visitRefreshGeneration) {
+        setState(() { visits = results[0]; visitBookings = results[1]; visitsError = null; visitLoaded = true; });
       }
-    } on ApiException catch (e) {
-      if (mounted) setState(() => visitsError = e.message);
-    } catch (_) {
-      if (mounted) setState(() => visitsError = 'Не можам да го вчитам календарот.');
+    } catch (e) {
+      if (mounted && generation == visitRefreshGeneration) {
+        setState(() => visitsError = e is ApiException ? e.message : 'Не можам да го вчитам календарот.');
+      }
     } finally {
-      if (mounted) setState(() => loadingVisits = false);
+      if (mounted && generation == visitRefreshGeneration) setState(() => loadingVisits = false);
     }
   }
 
@@ -2166,7 +2223,7 @@ class _VisitsCalendarState extends State<VisitsCalendar> {
       refreshVisits();
       socketSubscription = opened.listen((event) {
         try {
-          if (event is String && event.contains('visits.changed')) refreshVisits();
+          if (event is String && event.contains('visits.changed')) refreshVisits(silent: true);
         } catch (_) {}
       }, onDone: reconnectLive, onError: (_) => reconnectLive());
     } catch (_) {
@@ -2246,17 +2303,17 @@ class _VisitsCalendarState extends State<VisitsCalendar> {
           columnWidths: const {
             0: pw.FixedColumnWidth(36), 1: pw.FlexColumnWidth(1.5),
             2: pw.FixedColumnWidth(75), 3: pw.FlexColumnWidth(1.6),
-            4: pw.FlexColumnWidth(1), 5: pw.FlexColumnWidth(0.8), 6: pw.FixedColumnWidth(72),
+            4: pw.FlexColumnWidth(1), 5: pw.FlexColumnWidth(0.8), 6: pw.FixedColumnWidth(65), 7: pw.FlexColumnWidth(1.15),
           },
           children: [
             pw.TableRow(decoration: const pw.BoxDecoration(color: PdfColors.blueGrey100),
-              children: ['Маса', 'Посетител', 'ID број', 'Лице што се посетува', 'Сектор', 'Крило', 'Забелешка']
+              children: ['Маса', 'Посетител', 'ID број', 'Лице што се посетува', 'Сектор', 'Крило', 'Забелешка', 'Закажал/а (корисник)']
                 .map((label) => pw.Padding(padding: const pw.EdgeInsets.all(6), child: pw.Text(label, style: pw.TextStyle(font: bold, fontSize: 8)))).toList(),
             ),
             ...items.map((item) => pw.TableRow(children: [
               '${item['tableNumber'] ?? '—'}', '*****', value(item, 'bookingIdNumber'),
               value(item, 'visitedPersonName'), value(item, 'sector'), value(item, 'wing'),
-              item['oneTimeVisit'] == true ? 'Еднократна' : '—',
+              item['oneTimeVisit'] == true ? 'Еднократна' : '—', value(item, 'createdBy'),
             ].map((text) => pw.Padding(padding: const pw.EdgeInsets.all(6), child: pw.Text(text, style: const pw.TextStyle(fontSize: 8)))).toList())),
           ],
         ),
@@ -2320,7 +2377,8 @@ class _VisitsCalendarState extends State<VisitsCalendar> {
               child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Align(alignment: Alignment.centerLeft, child: Text('${formatDate(date)} · Група $groupNumber')),
                 const SizedBox(height: 8),
-                const Text('Системот автоматски ја резервира првата слободна од 12-те маси.'),
+                const Text('Системот автоматски ја резервира првата слободна од 16-те маси.'),
+                if (item != null) Text("Закажал/а: ${item['createdBy'] ?? '—'}"),
                 const SizedBox(height: 12),
                 TextField(controller: bookingName, textCapitalization: TextCapitalization.words,
                   decoration: const InputDecoration(labelText: 'Име и презиме на лицето што закажува', border: OutlineInputBorder())),
@@ -2421,8 +2479,8 @@ class _VisitsCalendarState extends State<VisitsCalendar> {
       padding: const EdgeInsets.fromLTRB(8, 2, 8, 8),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(children: [
-          Expanded(child: Text('Маси · ${items.length}/12 резервирани', style: const TextStyle(fontWeight: FontWeight.w600))),
-          TextButton.icon(onPressed: _isPastDate(date) ? null : () => editBooking(date: date, groupNumber: groupNumber),
+          Expanded(child: Text('Маси · ${items.length}/$visitCapacity резервирани · ${(visitCapacity - items.length).clamp(0, visitCapacity)} слободни', style: const TextStyle(fontWeight: FontWeight.w600))),
+          TextButton.icon(onPressed: _isPastDate(date) || items.length >= visitCapacity ? null : () => editBooking(date: date, groupNumber: groupNumber),
             icon: const Icon(Icons.add, size: 18), label: const Text('Закажи посета')),
         ]),
         if (items.isNotEmpty) ...[
@@ -2447,9 +2505,15 @@ class _VisitsCalendarState extends State<VisitsCalendar> {
             ]),
           )),
         ],
+        if (items.isNotEmpty)
+          for (final item in items)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 2),
+              child: Text("Маса ${item['tableNumber']} · Закажал/а: ${item['createdBy'] ?? '—'}", style: const TextStyle(fontSize: 12)),
+            ),
         if (_isPastDate(date))
           const Padding(padding: EdgeInsets.only(bottom: 6), child: Text('Резервација може да се направи за денес или иден датум.', style: TextStyle(color: Color(0xFF637184), fontSize: 12))),
-        Wrap(spacing: 6, runSpacing: 4, children: List.generate(12, (index) {
+        Wrap(spacing: 6, runSpacing: 4, children: List.generate(visitCapacity, (index) {
           final table = index + 1;
           final item = byTable[table];
           final occupied = item != null;
@@ -2459,7 +2523,7 @@ class _VisitsCalendarState extends State<VisitsCalendar> {
           return ActionChip(
             avatar: Icon(occupied ? Icons.event_seat : Icons.event_seat_outlined, size: 16),
             label: Text(occupied ? '$table · $shortName${oneTime ? ' · 1×' : ''}' : '$table · Слободна'),
-            tooltip: occupied ? 'Маса $table · $name · ID ${item['bookingIdNumber']} · Посета кај: ${item['visitedPersonName']} · Сектор: ${item['sector'] ?? '—'} · Крило: ${item['wing'] ?? '—'}${oneTime ? ' · еднократна' : ''} · Запишано: ${formatLocalTimestamp(item['createdAt'])}' : 'Маса $table е слободна',
+            tooltip: occupied ? 'Маса $table · $name · ID ${item['bookingIdNumber']} · Посета кај: ${item['visitedPersonName']} · Сектор: ${item['sector'] ?? '—'} · Крило: ${item['wing'] ?? '—'}${oneTime ? ' · еднократна' : ''} · Закажал/а: ${item['createdBy'] ?? '—'} · Изменил/а: ${item['updatedBy'] ?? '—'} · Запишано: ${formatLocalTimestamp(item['createdAt'])}' : 'Маса $table е слободна',
             onPressed: _isPastDate(date) ? null : () => editBooking(date: date, groupNumber: groupNumber, item: item),
           );
         })),
@@ -2567,6 +2631,7 @@ class _VisitsCalendarState extends State<VisitsCalendar> {
         : [
             if ((item['time']?.toString() ?? '').isNotEmpty) item['time'].toString(),
             if ((item['details']?.toString() ?? '').isNotEmpty) item['details'].toString(),
+            'Закажал/а: ${item['createdBy'] ?? item['updatedBy'] ?? 'корисник'}',
             'Изменил/а: ${item['updatedBy'] ?? 'корисник'}',
           ].join(' · ');
     return Card(
@@ -2616,9 +2681,9 @@ class _VisitsCalendarState extends State<VisitsCalendar> {
           Padding(
             padding: const EdgeInsets.only(top: 10, left: 4),
             child: Row(children: [
-              const Expanded(child: Text('Слободни видувања', style: TextStyle(fontWeight: FontWeight.w700, color: Color(0xFF8A5A00)))),
+              Expanded(child: Text('Слободни видувања · ${free.length}/$visitCapacity', style: const TextStyle(fontWeight: FontWeight.w700, color: Color(0xFF8A5A00)))),
               TextButton.icon(
-                onPressed: () => editVisit(date: date, type: 'free_viewing'),
+                onPressed: free.length >= visitCapacity || _isPastDate(date) ? null : () => editVisit(date: date, type: 'free_viewing'),
                 icon: const Icon(Icons.add, size: 18),
                 label: const Text('Додај'),
               ),
@@ -2649,6 +2714,7 @@ class _VisitsCalendarState extends State<VisitsCalendar> {
                   color: live ? const Color(0xFF16804A) : const Color(0xFF8A5A00)),
               const SizedBox(width: 4),
               Text(live ? 'Во живо' : 'Се поврзува…', style: Theme.of(context).textTheme.bodySmall),
+              IconButton(tooltip: 'Освежи посети', onPressed: refreshVisits, icon: const Icon(Icons.refresh)),
             ]),
             const SizedBox(height: 8),
             Row(children: [
@@ -2662,14 +2728,14 @@ class _VisitsCalendarState extends State<VisitsCalendar> {
               IconButton(onPressed: () { setState(() => weekStart = weekStart.add(const Duration(days: 7))); refreshVisits(); }, icon: const Icon(Icons.chevron_right)),
               IconButton(tooltip: 'Оваа недела', onPressed: () { setState(() => weekStart = DateTime(serverToday.year, serverToday.month, serverToday.day - serverToday.weekday + 1)); refreshVisits(); }, icon: const Icon(Icons.today_outlined)),
             ]),
-            const Text('Понеделник–петок: 1 група · Сабота и недела: по 3 групи. Секоја група има 12 маси; резервацијата автоматски ја зема првата слободна маса. Слободните видувања се внесуваат одделно.',
+            const Text('Понеделник–петок: 1 група · Сабота и недела: по 3 групи. Секоја група има 16 маси; резервацијата автоматски ја зема првата слободна маса. Слободните видувања се внесуваат одделно.',
                 style: TextStyle(color: Color(0xFF637184))),
             const SizedBox(height: 10),
-            if (loadingVisits && visits.isEmpty)
-              const Center(child: Padding(padding: EdgeInsets.all(16), child: CircularProgressIndicator()))
-            else if (visitsError != null && visits.isEmpty)
-              ListTile(title: Text(visitsError!), trailing: IconButton(onPressed: refreshVisits, icon: const Icon(Icons.refresh)))
-            else
+            if (loadingVisits && !visitLoaded)
+              const Center(child: Padding(padding: EdgeInsets.all(16), child: CircularProgressIndicator())),
+            if (visitsError != null)
+              ListTile(title: Text(visitsError!), trailing: IconButton(onPressed: refreshVisits, icon: const Icon(Icons.refresh))),
+            if (!loadingVisits || visitLoaded)
               for (var day = 0; day < 7; day++) dayCard(weekStart.add(Duration(days: day))),
           ]),
         ),
@@ -2679,6 +2745,7 @@ class _VisitsCalendarState extends State<VisitsCalendar> {
   void dispose() {
     disposed = true;
     reconnectTimer?.cancel();
+    visitRefreshTimer?.cancel();
     socketSubscription?.cancel();
     socket?.close();
     super.dispose();
@@ -2701,34 +2768,50 @@ class _InternalChatPageState extends State<InternalChatPage> with WidgetsBinding
   WebSocket? socket;
   StreamSubscription<dynamic>? subscription;
   Timer? reconnect;
+  Timer? pollTimer;
+  bool loadInFlight = false;
+  String? refreshError;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _load();
+    pollTimer = Timer.periodic(refreshInterval, (_) {
+      if (mounted && ModalRoute.of(context)?.isCurrent != false) _load(silent: true);
+    });
     _connect();
   }
 
-  Future<void> _load() async {
+  Future<void> _load({bool silent = false}) async {
+    if (!mounted || loadInFlight) return;
+    loadInFlight = true;
+    if (!silent && conversations.isEmpty) setState(() => loading = true);
     try {
       final value = await widget.api.chatConversations();
       if (mounted) {
         setState(() {
           conversations = value;
           loading = false;
+          refreshError = null;
         });
       }
-    } catch (_) {
-      if (mounted) setState(() => loading = false);
-    }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          loading = false;
+          refreshError = e is ApiException ? e.message : 'Разговорите не се достапни.';
+          if (e is ApiException && e.statusCode == 401) conversations = const [];
+        });
+      }
+    } finally { loadInFlight = false; }
   }
 
   Future<void> _connect() async {
     try {
       socket = await widget.api.connectChatLive();
       subscription = socket!.listen((event) {
-        if (event is String && event != 'pong' && mounted) _load();
+        if (event is String && event != 'pong' && mounted) _load(silent: true);
       }, onDone: _retry, onError: (_) => _retry());
     } catch (_) {
       _retry();
@@ -2846,7 +2929,7 @@ class _InternalChatPageState extends State<InternalChatPage> with WidgetsBinding
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('Внатрешен чат')),
+    appBar: AppBar(title: const Text('Внатрешен чат'), actions: [IconButton(tooltip: 'Освежи разговори', onPressed: _load, icon: const Icon(Icons.refresh))]),
     floatingActionButton: FloatingActionButton.extended(
       onPressed: () async {
         final action = await showModalBottomSheet<String>(
@@ -2877,9 +2960,10 @@ class _InternalChatPageState extends State<InternalChatPage> with WidgetsBinding
         children: [
           const Card(child: ListTile(
             leading: Icon(Icons.info_outline),
-            title: Text('Пораките се чуваат 7 дена.'),
+            title: Text('Пораките се чуваат 30 дена.'),
             subtitle: Text('Секој корисник може да креира, да се приклучи, да напушти или да избрише група.'),
           )),
+          if (refreshError != null) Text(refreshError!),
           if (loading && conversations.isEmpty)
             const Padding(padding: EdgeInsets.all(28), child: Center(child: CircularProgressIndicator()))
           else if (conversations.isEmpty)
@@ -2960,6 +3044,7 @@ class _InternalChatPageState extends State<InternalChatPage> with WidgetsBinding
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     reconnect?.cancel();
+    pollTimer?.cancel();
     subscription?.cancel();
     socket?.close();
     super.dispose();
@@ -2987,6 +3072,12 @@ class _ChatThreadPageState extends State<ChatThreadPage> with WidgetsBindingObse
   WebSocket? socket;
   StreamSubscription<dynamic>? subscription;
   Timer? reconnect;
+  Timer? pollTimer;
+  bool loadInFlight = false;
+  bool hasOlder = false;
+  bool olderLoaded = false;
+  String? latestCutoff;
+  String? refreshError;
 
   String get id => widget.conversation['id'].toString();
   bool get group => widget.conversation['type'] == 'group';
@@ -2995,29 +3086,85 @@ class _ChatThreadPageState extends State<ChatThreadPage> with WidgetsBindingObse
   void initState() {
     super.initState();
     _load();
+    pollTimer = Timer.periodic(refreshInterval, (_) {
+      if (mounted && ModalRoute.of(context)?.isCurrent != false) _load(silent: true);
+    });
     _connect();
   }
 
-  Future<void> _load() async {
+  Future<void> _load({bool silent = false}) async {
+    if (!mounted || loadInFlight) return;
+    loadInFlight = true;
     try {
-      final value = await widget.api.chatMessages(id);
+      final page = await widget.api.chatMessagePage(id);
+      final value = page['messages'] as List<dynamic>? ?? const [];
+      latestCutoff = page['cutoff']?.toString();
       if (mounted) {
+        final changed = messages.isEmpty ? value.isNotEmpty :
+            value.isNotEmpty && (messages.last as Map)['id'] != (value.last as Map)['id'];
         setState(() {
-          messages = value;
+          if (!olderLoaded || value.isEmpty) {
+            messages = value;
+            hasOlder = page['hasMore'] == true;
+            olderLoaded = false;
+          } else {
+            // Keep previously loaded history while merging the newest page.
+            final newest = (value.first as Map)['createdAt']?.toString() ?? '';
+            final ids = value.whereType<Map>().map((m) => m['id']).toSet();
+            messages = [
+              ...messages.whereType<Map>().where((m) =>
+                !ids.contains(m['id']) &&
+                (m['createdAt']?.toString() ?? '').compareTo(newest) <= 0 &&
+                (latestCutoff == null || (m['createdAt']?.toString() ?? '').compareTo(latestCutoff!) >= 0)),
+              ...value,
+            ];
+          }
+          final retained = messages.whereType<Map>().map((m) => m['attachmentId']?.toString()).toSet();
+          attachmentCache.removeWhere((key, _) => !retained.contains(key));
           loading = false;
+          refreshError = null;
         });
-        try {
-          await widget.api.markChatRead(id);
-        } catch (_) {}
+        if (changed || !silent) {
+          try { await widget.api.markChatRead(id); } catch (_) {}
+        }
       }
     } catch (e) {
       if (mounted) {
-        setState(() => loading = false);
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(e is ApiException ? e.message : 'Пораките не се достапни.')),
-        );
+        setState(() {
+          loading = false;
+          refreshError = e is ApiException ? e.message : 'Пораките не се достапни.';
+          if (e is ApiException && (e.statusCode == 403 || e.statusCode == 401)) {
+            messages = const [];
+            hasOlder = false;
+            olderLoaded = false;
+            attachmentCache.clear();
+          }
+        });
+        if (!silent) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(refreshError!)));
       }
-    }
+    } finally { loadInFlight = false; }
+  }
+
+  Future<void> _loadOlder() async {
+    if (!mounted || loadInFlight || messages.isEmpty || !hasOlder) return;
+    loadInFlight = true;
+    final first = messages.first as Map;
+    try {
+      final page = await widget.api.chatMessagePage(id,
+        before: first['createdAt']?.toString(), beforeId: first['id']?.toString());
+      if (!mounted) return;
+      final older = page['messages'] as List<dynamic>? ?? const [];
+      setState(() {
+        final cutoff = page['cutoff']?.toString() ?? latestCutoff;
+        messages = [...older, ...messages.whereType<Map>().where((m) =>
+          cutoff == null || (m['createdAt']?.toString() ?? '').compareTo(cutoff) >= 0)];
+        hasOlder = page['hasMore'] == true;
+        olderLoaded = true;
+        refreshError = null;
+      });
+    } catch (e) {
+      if (mounted) setState(() => refreshError = e is ApiException ? e.message : 'Не можам да ги вчитам постарите пораки.');
+    } finally { loadInFlight = false; }
   }
 
   Future<void> _connect() async {
@@ -3027,7 +3174,7 @@ class _ChatThreadPageState extends State<ChatThreadPage> with WidgetsBindingObse
         if (event is String && event != 'pong') {
           try {
             final data = Map<String, dynamic>.from(jsonDecode(event) as Map);
-            if (data['conversationId'] == id && data['type'] != 'read' && mounted) _load();
+            if (data['conversationId'] == id && data['type'] != 'read' && mounted) _load(silent: true);
           } catch (_) {}
         }
       }, onDone: _retry, onError: (_) => _retry());
@@ -3413,9 +3560,10 @@ class _ChatThreadPageState extends State<ChatThreadPage> with WidgetsBindingObse
     appBar: AppBar(
       title: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Text(widget.conversation['title']?.toString() ?? 'Разговор', maxLines: 1, overflow: TextOverflow.ellipsis),
-        if (group) const Text('Пораките се чуваат 7 дена.', style: TextStyle(fontSize: 11, fontWeight: FontWeight.normal)),
+        const Text('Пораките се чуваат 30 дена.', style: TextStyle(fontSize: 11, fontWeight: FontWeight.normal)),
       ]),
       actions: [
+        IconButton(tooltip: 'Освежи пораки', onPressed: _load, icon: const Icon(Icons.refresh)),
         if (group)
           IconButton(
             tooltip: 'Членови на групата',
@@ -3433,6 +3581,7 @@ class _ChatThreadPageState extends State<ChatThreadPage> with WidgetsBindingObse
       ],
     ),
     body: Column(children: [
+      if (refreshError != null) Text(refreshError!),
       Expanded(
         child: loading && messages.isEmpty
             ? const Center(child: CircularProgressIndicator())
@@ -3441,8 +3590,11 @@ class _ChatThreadPageState extends State<ChatThreadPage> with WidgetsBindingObse
                 : ListView.builder(
                     reverse: true,
                     padding: const EdgeInsets.all(12),
-                    itemCount: messages.length,
+                    itemCount: messages.length + (hasOlder ? 1 : 0),
                     itemBuilder: (context, index) {
+                      if (index == messages.length) {
+                        return Center(child: TextButton(onPressed: _loadOlder, child: const Text('Вчитај постари пораки')));
+                      }
                       final item = Map<String, dynamic>.from(messages[messages.length - index - 1] as Map);
                       final own = item['senderId']?.toString() == widget.userId;
                       return Align(
@@ -3527,6 +3679,7 @@ class _ChatThreadPageState extends State<ChatThreadPage> with WidgetsBindingObse
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     reconnect?.cancel();
+    pollTimer?.cancel();
     subscription?.cancel();
     socket?.close();
     composer.dispose();
