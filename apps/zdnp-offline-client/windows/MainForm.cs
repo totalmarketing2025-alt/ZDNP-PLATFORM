@@ -31,6 +31,11 @@ namespace ZdnpOfflineClient
         private readonly Button uploadButton = new Button();
         private readonly Label selectedFilesLabel = new Label();
         private readonly Label statusLabel = new Label();
+        private readonly Label backupLabel = new Label();
+        private readonly Timer refreshTimer = new Timer { Interval = 5000 };
+        private bool refreshingBackup = false;
+        private bool scheduledBackup = false;
+        private string lastImportDirectory;
         private string[] selectedFiles = new string[0];
 
         public MainForm()
@@ -41,6 +46,29 @@ namespace ZdnpOfflineClient
             Size = new Size(1040, 850);
             Font = new Font("Segoe UI", 10F);
             BuildInterface();
+            Shown += async (sender, args) => {
+                scheduledBackup = await Task.Run(() => BackupStore.RegisterTask());
+                await RefreshBackup();
+                if (!IsDisposed) refreshTimer.Start();
+            };
+            refreshTimer.Tick += async (sender, args) => await RefreshBackup();
+            FormClosed += (sender, args) => { refreshTimer.Stop(); refreshTimer.Dispose(); };
+        }
+
+        private async Task RefreshBackup()
+        {
+            if (refreshingBackup || IsDisposed) return;
+            refreshingBackup = true;
+            try
+            {
+                string status = await Task.Run(() => BackupStore.RunDue());
+                if (!IsDisposed) backupLabel.Text = status + (scheduledBackup ? "" : " · Задачата не е регистрирана; backup само додека апликацијата работи.");
+            }
+            catch
+            {
+                if (!IsDisposed) backupLabel.Text = "Backup не успеа. Провери слободен простор и дозволи; ќе се обидам повторно.";
+            }
+            finally { refreshingBackup = false; }
         }
 
         private void BuildInterface()
@@ -57,6 +85,13 @@ namespace ZdnpOfflineClient
                 WrapContents = false, Padding = new Padding(14)
             };
             offlineTab.Controls.Add(offline);
+            backupLabel.Width = 920;
+            backupLabel.Height = 50;
+            backupLabel.Text = "Backup · секој ден во 17:30";
+            offline.Controls.Add(backupLabel);
+            var refreshButton = new Button { Text = "Освежи", Width = 160, Height = 36 };
+            refreshButton.Click += async (s, e) => await RefreshBackup();
+            offline.Controls.Add(new Panel { Width = 920, Height = 44, Controls = { refreshButton } });
             offline.Controls.Add(new Label {
                 Text = "Работи без интернет. Секоја молба или барање се шифрира пред зачувување на избрана папка или USB.",
                 Width = 920, Height = 52, BackColor = Color.FromArgb(255, 243, 214),
@@ -112,7 +147,7 @@ namespace ZdnpOfflineClient
             };
             uploadTab.Controls.Add(upload);
             upload.Controls.Add(new Label {
-                Text = "Избери шифрирани .zdnp датотеки од USB. Најавата е дозволена за овластени сметки од одделенијата и интерната амбуланта.",
+                Text = "Избери шифрирани .zdnp датотеки од локален диск, USB или папка. Најавата е дозволена за овластени сметки од одделенијата и интерната амбуланта.",
                 Width = 920, Height = 58, BackColor = Color.FromArgb(235, 244, 243),
                 Padding = new Padding(8), TextAlign = ContentAlignment.MiddleLeft
             });
@@ -279,7 +314,13 @@ namespace ZdnpOfflineClient
                     };
                     byte[] encrypted = await Task.Run(() => OfflineCrypto.Encrypt(record, password));
                     File.WriteAllBytes(dialog.FileName, encrypted);
-                    MessageBox.Show("Шифрираната датотека е зачувана. Лозинката е посебна од лозинката за сметката.",
+                    bool copySaved = true;
+                    try { await Task.Run(() => BackupStore.Store(offlineId, encrypted)); }
+                    catch { copySaved = false; }
+                    await RefreshBackup();
+                    MessageBox.Show(copySaved
+                        ? "Шифрираната датотека е зачувана, со локална копија за дневниот backup. Лозинката е посебна од лозинката за сметката."
+                        : "Оригиналната шифрирана датотека е зачувана, но локалната backup копија не успеа. Чувај го оригиналот.",
                         "Зачувано", MessageBoxButtons.OK, MessageBoxIcon.Information);
                     applicantName.Clear(); applicantId.Clear(); applicantSector.SelectedIndex = -1; applicantWing.Items.Clear(); body.Clear();
                     requestType.SelectedIndex = 0;
@@ -298,14 +339,20 @@ namespace ZdnpOfflineClient
         private void ChooseFiles(object sender, EventArgs e)
         {
             using (var dialog = new OpenFileDialog {
+                InitialDirectory = Directory.Exists(lastImportDirectory) ? lastImportDirectory :
+                    Environment.GetFolderPath(Environment.SpecialFolder.MyComputer),
+                RestoreDirectory = true,
+                CheckFileExists = true,
+                CheckPathExists = true,
                 Filter = "ZDNP шифрирани датотеки (*.zdnp)|*.zdnp",
                 Multiselect = true,
-                Title = "Избери шифрирани датотеки од USB"
+                Title = "Избери шифрирани датотеки од локален диск, USB или папка"
             })
             {
                 if (dialog.ShowDialog(this) != DialogResult.OK) return;
                 selectedFiles = dialog.FileNames;
-                selectedFilesLabel.Text = "Избрани датотеки: " + selectedFiles.Length;
+                lastImportDirectory = Path.GetDirectoryName(selectedFiles[0]);
+                selectedFilesLabel.Text = "Избрани датотеки: " + selectedFiles.Length + " · " + lastImportDirectory;
             }
         }
 
@@ -325,7 +372,8 @@ namespace ZdnpOfflineClient
             try
             {
                 var api = new PortalApi();
-                await Task.Run(() => api.Login(username.Text.Trim(), accountPassword.Text));
+                string loginName = username.Text.Trim(), loginPassword = accountPassword.Text, decryptPassword = filePassword.Text;
+                await Task.Run(() => api.Login(loginName, loginPassword));
                 var me = await Task.Run(() => api.Me());
                 string role = Convert.ToString(me.ContainsKey("role") ? me["role"] : "");
                 if (!new[] { "closed_unit", "open_unit", "semi_open_unit", "female_unit", "internal_clinic" }.Contains(role))
@@ -337,9 +385,15 @@ namespace ZdnpOfflineClient
                 {
                     try
                     {
-                        byte[] bytes = await Task.Run(() => File.ReadAllBytes(path));
+                        byte[] bytes = await Task.Run(() => {
+                            var file = new FileInfo(path);
+                            if (file.Length > 262144) throw new InvalidDataException("Датотеката е преголема.");
+                            return File.ReadAllBytes(path);
+                        });
                         if (bytes.Length > 262144) throw new InvalidDataException("Датотеката е преголема.");
-                        var record = await Task.Run(() => OfflineCrypto.Decrypt(bytes, filePassword.Text));
+                        var record = await Task.Run(() => OfflineCrypto.Decrypt(bytes, decryptPassword));
+                        try { await Task.Run(() => BackupStore.Store(Convert.ToString(record["offlineId"]), bytes)); }
+                        catch { backupLabel.Text = "Локалната backup копија не успеа; оригиналната датотека останува непроменета."; }
                         if (!CompleteLegacyLocation(record)) throw new InvalidDataException("Не е избран сектор/крило; датотеката не е испратена.");
                         var response = await Task.Run(() => api.Submit(record));
                         object isDuplicate;

@@ -33,3 +33,12 @@ The client is designed for Android and Windows desktop. Windows 7 support applie
 ## Sector/wing compatibility
 
 New offline requests use the same sector and wing choices as the main e-PODNESOCI application. Older encrypted `.zdnp` files remain readable; if their location is missing or not canonical, the upload client asks for the correct sector and wing before submission. The original file and its offline ID remain unchanged. Import uses the offline client, not the main app. Android release builds explicitly grant and verify INTERNET permission for the upload step.
+
+## Windows operational upgrade (0.2.0)
+The offline app has no chat or shared visit calendar; those are in the main authenticated Online app. The Windows offline client now uses the standard file chooser for local disks, USB and folders. It retains encrypted copies of newly saved or successfully decrypted/validated selected files in the current Windows user's local application data, without scanning disks or changing original files.
+
+- Managed encrypted copies: `%LOCALAPPDATA%\ZDNP\Offline\records` (30-day retention).
+- Daily dated encrypted snapshot folders: `%LOCALAPPDATA%\ZDNP\Offline\backups` (30-day snapshot retention; originals are unaffected). Backup copies remain encrypted with their original passphrase; keep that passphrase separately. The backup is on the same machine, so copy encrypted backup folders to an approved separate drive for hardware-loss protection.
+- A per-user Windows scheduled task runs daily at 17:30 local PC time, even when the app is closed if the user is signed in. A missed task catches up at the next app launch; the daily folder includes the actual completion time. Ensure the PC time zone is Europe/Skopje. When task registration fails, the UI warns and runs backup while the app is open.
+- The status auto-refreshes every 5 seconds and has a manual refresh button. Uninstall removes the scheduled task, not encrypted data.
+- CI produces `ZDNP-Offline-Setup.exe` and the existing portable client; install .NET Framework 4.8 first. Modern Inno Setup compatibility can differ from the Windows 7-compatible portable executable; use the portable build on Windows 7 SP1 if the installer is unsupported. Windows 7 remains out of support.

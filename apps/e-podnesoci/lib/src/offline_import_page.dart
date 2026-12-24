@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:file_picker/file_picker.dart' as file_picker;
 import 'api.dart';
@@ -23,6 +24,10 @@ class _ImportItem {
 class _OfflineImportPageState extends State<OfflineImportPage> {
   final password = TextEditingController();
   List<_ImportItem> items = [];
+  List<file_picker.PlatformFile> selectedFiles = [];
+  Timer? historyTimer;
+  bool historyLoading = false;
+  String? historyError;
   List<Map<String, dynamic>> history = [];
   bool busy = false;
   String message = '';
@@ -31,20 +36,27 @@ class _OfflineImportPageState extends State<OfflineImportPage> {
   bool validLocation(Map<String,dynamic> r) =>
       widget.locations[r['applicantSector']]?.contains(r['applicantWing']) ?? false;
   @override
-  void initState() { super.initState(); refreshHistory(); }
+  void initState() {
+    super.initState(); refreshHistory();
+    historyTimer = Timer.periodic(const Duration(seconds: 5), (_) {
+      if (mounted && !busy && ModalRoute.of(context)?.isCurrent != false) refreshHistory();
+    });
+  }
   @override
-  void dispose() { password.dispose(); super.dispose(); }
+  void dispose() { historyTimer?.cancel(); password.dispose(); super.dispose(); }
 
   Future<void> refreshHistory() async {
+    if (historyLoading) return;
+    historyLoading = true;
     try {
       final rows = await widget.api.requests();
       if (!mounted) return;
-      setState(() => history = rows.whereType<Map>()
+      setState(() { historyError = null; history = rows.whereType<Map>()
         .map((r) => Map<String,dynamic>.from(r))
-        .where((r) => r['offlineCreatedAt'] != null).toList());
+        .where((r) => r['offlineCreatedAt'] != null).toList(); });
     } catch (_) {
-      if (mounted) setState(() => message = 'Историјата не можеше да се вчита.');
-    }
+      if (mounted) setState(() => historyError = 'Историјата не можеше да се вчита.');
+    } finally { historyLoading = false; }
   }
 
   Future<bool> chooseLocation(Map<String,dynamic> r) async {
@@ -73,15 +85,33 @@ class _OfflineImportPageState extends State<OfflineImportPage> {
     return true;
   }
 
+  Future<void> selectFiles() async {
+    if (busy) return;
+    setState(() => busy = true);
+    try {
+      // Native Windows file chooser: This PC, local disks, USB and folders.
+      final files = await file_picker.FilePicker.pickFiles(type: file_picker.FileType.custom,
+        allowedExtensions: const ['zdnp']);
+      if (!mounted || files.isEmpty) return;
+      setState(() {
+        selectedFiles = files;
+        items = [];
+        sent = 0; duplicate = 0; failed = 0;
+        message = 'Избрани: ${files.length}. Внеси лозинка и провери ги датотеките.';
+      });
+    } catch (_) {
+      if (mounted) setState(() => message = 'Не успеа изборот на датотеки.');
+    } finally { if (mounted) setState(() => busy = false); }
+  }
+
   Future<void> prepare() async {
     if (busy) return;
+    if (selectedFiles.isEmpty) { setState(() => message = 'Прво избери датотеки.'); return; }
     if (password.text.isEmpty) { setState(() => message = 'Внеси ја лозинката за датотеките.'); return; }
     final pass = password.text;
     setState(() { busy = true; message = ''; });
     try {
-      final files = await file_picker.FilePicker.pickFiles(type: file_picker.FileType.custom,
-        allowedExtensions: const ['zdnp']);
-      if (files.isEmpty || !mounted) return;
+      final files = List<file_picker.PlatformFile>.of(selectedFiles);
       final next = <_ImportItem>[];
       final ids = <String>{};
       for (final file in files) {
@@ -171,10 +201,14 @@ class _OfflineImportPageState extends State<OfflineImportPage> {
       child: ListView(padding: const EdgeInsets.all(16), children: [
         const Text('Избери шифрирани .zdnp датотеки. Лозинката за датотеките не се испраќа до серверот.'),
         const SizedBox(height: 12),
+        OutlinedButton.icon(onPressed: busy ? null : selectFiles, icon: const Icon(Icons.folder_open), label: const Text('Избери од локален диск, USB или папка')),
+        if (selectedFiles.isNotEmpty)
+          Text('Избрани датотеки: ${selectedFiles.length}'),
+        const SizedBox(height: 8),
         TextField(controller: password, obscureText: true, enabled: !busy,
           enableSuggestions: false, autocorrect: false, decoration: const InputDecoration(labelText: 'Лозинка за датотеките')),
         const SizedBox(height: 8),
-        OutlinedButton.icon(onPressed: busy ? null : prepare, icon: const Icon(Icons.folder_open), label: const Text('Избери и провери .zdnp датотеки')),
+        OutlinedButton.icon(onPressed: busy || selectedFiles.isEmpty ? null : prepare, icon: const Icon(Icons.verified_outlined), label: const Text('Провери избрани .zdnp датотеки')),
         if (busy) const LinearProgressIndicator(),
         if (message.isNotEmpty) Padding(padding: const EdgeInsets.symmetric(vertical: 12), child: Text(message)),
         for (final item in items) Card(child: CheckboxListTile(
@@ -189,6 +223,7 @@ class _OfflineImportPageState extends State<OfflineImportPage> {
           const Expanded(child: Text('Историја на увоз (последни 30 дена)', style: TextStyle(fontWeight: FontWeight.bold))),
           IconButton(onPressed: busy ? null : refreshHistory, tooltip: 'Освежи историја', icon: const Icon(Icons.refresh)),
         ]),
+        if (historyError != null) Text(historyError!),
         if (history.isEmpty) const Text('Нема достапни увезени поднесоци.'),
         for (final r in history) ListTile(
           leading: const Icon(Icons.history),
