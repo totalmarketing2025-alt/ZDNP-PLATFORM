@@ -6,7 +6,8 @@ const DAY_MS = 86400000;
 const RETENTION_DAYS = 30;
 const VISIT_CAPACITY = 16;
 const CHAT_ATTACHMENT_MAX_BYTES = 10 * 1024 * 1024;
-const ROLES = new Set(["admin", "director", "closed_unit", "open_unit", "semi_open_unit", "female_unit", "internal_clinic", "main_gate", "visitation"]);
+const ROLES = new Set(["admin", "director", "closed_unit", "open_unit", "semi_open_unit", "female_unit", "internal_clinic", "main_gate", "visitation", "prison_police", "resocialization"]);
+const READ_ONLY_ROLES = new Set(["prison_police", "resocialization"]);
 const SOURCE_ROLES = new Set(["closed_unit", "open_unit", "semi_open_unit", "female_unit", "internal_clinic"]);
 const TARGET_ROLES = new Set(["main_gate", "visitation"]);
 const ROLE_LABELS = {
@@ -19,6 +20,8 @@ const ROLE_LABELS = {
   internal_clinic: "Интерна амбуланта",
   main_gate: "Главна капија",
   visitation: "Посетувална",
+  prison_police: "Затворска полиција",
+  resocialization: "Ресоцијализација",
 };
 
 function json(data, status = 200, headers = {}) {
@@ -107,6 +110,11 @@ export class EPodnesociStore {
         title TEXT NOT NULL, body TEXT NOT NULL, status TEXT NOT NULL,
         director_note TEXT NOT NULL DEFAULT '', recipient_roles TEXT NOT NULL DEFAULT '[]',
         created_at TEXT NOT NULL, updated_at TEXT NOT NULL, decided_at TEXT, forwarded_at TEXT
+      );
+      CREATE TABLE IF NOT EXISTS request_realizations (
+        request_id TEXT NOT NULL, role TEXT NOT NULL, actor_id TEXT NOT NULL,
+        actor_name TEXT NOT NULL, realized_at TEXT NOT NULL,
+        PRIMARY KEY(request_id,role)
       );
       CREATE INDEX IF NOT EXISTS requests_created_by ON requests(created_by, created_at);
       CREATE INDEX IF NOT EXISTS users_by_role ON users(role, id);
@@ -204,6 +212,7 @@ export class EPodnesociStore {
       ["last_one_time_visit", "TEXT"],
       ["offline_id", "TEXT"],
       ["offline_created_at", "TEXT"],
+      ["realized_at", "TEXT"],
     ];
     for (const [column, definition] of requestColumnMigrations) {
       if (!requestColumns.has(column)) this.sql.exec(`ALTER TABLE requests ADD COLUMN ${column} ${definition}`);
@@ -240,6 +249,11 @@ export class EPodnesociStore {
 
       actor = await this.current(request);
       if (!actor) return json({ error: "unauthorized" }, 401);
+      // Restrict observer roles at the API boundary, including live connections.
+      if (READ_ONLY_ROLES.has(actor.role) && !(
+        (method === "GET" && ["/api/me", "/api/profile", "/api/requests"].includes(path)) ||
+        (method === "POST" && path === "/api/change-password")
+      )) return json({ error: "forbidden" }, 403);
       if (path === "/api/visits/live" && method === "GET") return this.connectVisits(request, actor);
       if (path === "/api/chat/live" && method === "GET") return this.connectChat(request, actor);
       if (method !== "GET" && method !== "HEAD") {
@@ -322,12 +336,22 @@ export class EPodnesociStore {
         if (action === "attachments" && method === "GET" && chatParts.length === 6) return await this.getChatAttachment(actor, conversationId, chatParts[5]);
         if (!action && method === "DELETE") return this.deleteChatGroup(actor, conversationId);
       }
+      if (path === "/api/profile" && method === "GET") {
+        const profile = this.requestAnalytics(actor.id)[0];
+        return json({ profile, retentionDays: RETENTION_DAYS });
+      }
+      if (path === "/api/request-analytics" && method === "GET") {
+        if (!["admin", "director"].includes(actor.role)) return json({ error: "forbidden" }, 403);
+        return json({ users: this.requestAnalytics(), retentionDays: RETENTION_DAYS });
+      }
       if (path === "/api/requests" && method === "GET") return this.listRequests(actor, url);
       if (path === "/api/requests" && method === "POST") return await this.createRequest(request, actor);
       const decision = path.match(/^\/api\/requests\/([a-f0-9-]{36})\/decision$/i);
       if (decision && method === "POST") return await this.decideRequest(request, actor, decision[1]);
       const forward = path.match(/^\/api\/requests\/([a-f0-9-]{36})\/forward$/i);
       if (forward && method === "POST") return await this.forwardRequest(request, actor, forward[1]);
+      const realization = path.match(/^\/api\/requests\/([a-f0-9-]{36})\/realize$/i);
+      if (realization && method === "POST") return this.realizeRequest(actor, realization[1]);
       if (path === "/api/visit-bookings" && method === "GET") return this.listVisitBookings(url);
       if (path === "/api/visit-bookings" && method === "POST") return await this.saveVisitBooking(request, actor);
       const bookingAction = path.match(/^\/api\/visit-bookings\/([a-f0-9-]{36})$/i);
@@ -454,39 +478,76 @@ export class EPodnesociStore {
     return json({ ok: true });
   }
 
+  requestAnalytics(userId = null) {
+    const users = this.sql.exec(
+      "SELECT id,username,display_name AS displayName,role,enabled FROM users" +
+      (userId ? " WHERE id=?" : "") + " ORDER BY display_name COLLATE NOCASE",
+      ...(userId ? [userId] : []),
+    ).toArray();
+    if (!userId || userId === "ngad") users.unshift({ id: "ngad", username: "NGAD", displayName: "NGAD", role: "admin", enabled: 1 });
+    const counts = this.sql.exec(
+      `SELECT created_by, COUNT(*) AS total,
+        SUM(CASE WHEN request_type='molba' THEN 1 ELSE 0 END) AS molba,
+        SUM(CASE WHEN request_type='baranje' THEN 1 ELSE 0 END) AS baranje,
+        SUM(CASE WHEN request_type='other' THEN 1 ELSE 0 END) AS other,
+        SUM(CASE WHEN status IN ('approved','forwarded') THEN 1 ELSE 0 END) AS approved,
+        SUM(CASE WHEN status='rejected' THEN 1 ELSE 0 END) AS rejected,
+        SUM(CASE WHEN status='pending_director' THEN 1 ELSE 0 END) AS pending,
+        SUM(CASE WHEN realized_at IS NOT NULL THEN 1 ELSE 0 END) AS realized,
+        SUM(CASE WHEN status IN ('approved','forwarded') AND realized_at IS NULL THEN 1 ELSE 0 END) AS awaitingRealization
+        FROM requests ${userId ? "WHERE created_by=?" : ""} GROUP BY created_by`,
+      ...(userId ? [userId] : []),
+    ).toArray();
+    const byUser = new Map(counts.map(({ created_by, ...stats }) => [created_by, stats]));
+    const empty = { total: 0, molba: 0, baranje: 0, other: 0, approved: 0, rejected: 0, pending: 0, realized: 0, awaitingRealization: 0 };
+    return users.map(user => ({ ...user, roleLabel: ROLE_LABELS[user.role], stats: byUser.get(user.id) || empty }));
+  }
+
   async listRequests(actor, url) {
     const search = cleanText(url.searchParams.get("q") || "", 120).toLocaleLowerCase();
     const sourceRole = url.searchParams.get("sourceRole") || "all";
     if (sourceRole !== "all" && !SOURCE_ROLES.has(sourceRole)) {
       return json({ error: "Одделението за пребарување не е валидно." }, 400);
     }
-    const searching = !!search || sourceRole !== "all";
+    const from = url.searchParams.get("from") || "";
+    const to = url.searchParams.get("to") || "";
+    const dateValid = value => !value || (/^\d{4}-\d{2}-\d{2}$/.test(value) && Number.isFinite(Date.parse(value)) && new Date(value).toISOString().slice(0,10) === value);
+    if (!dateValid(from) || !dateValid(to) || (from && to && from > to)) return json({ error: "Невалиден период." }, 400);
     const sectorUser = SOURCE_ROLES.has(actor.role);
-    const limit = searching || sectorUser ? "" : " LIMIT 200";
     let rows;
     if (actor.role === "admin") {
-      rows = this.sql.exec("SELECT * FROM requests ORDER BY created_at DESC" + limit).toArray();
-    } else if (actor.role === "director") {
-      rows = this.sql.exec("SELECT * FROM requests ORDER BY created_at DESC" + limit).toArray();
+      rows = this.sql.exec("SELECT * FROM requests ORDER BY created_at DESC").toArray();
+    } else if (actor.role === "director" || READ_ONLY_ROLES.has(actor.role)) {
+      rows = this.sql.exec("SELECT * FROM requests ORDER BY created_at DESC").toArray();
     } else if (TARGET_ROLES.has(actor.role)) {
       // Main gate and visitation need the full list of director-approved requests
       // to do their work, whether or not a sender has forwarded a copy to them.
-      rows = this.sql.exec("SELECT * FROM requests WHERE status IN ('approved','forwarded') ORDER BY COALESCE(forwarded_at,decided_at,created_at) DESC" + limit).toArray();
+      rows = this.sql.exec("SELECT * FROM requests WHERE status IN ('approved','forwarded') ORDER BY COALESCE(forwarded_at,decided_at,created_at) DESC").toArray();
     } else if (sectorUser) {
       // Share the full sector inbox across accounts while enforcing scope from the
       // authenticated user's role rather than the caller-supplied filter.
       rows = this.sql.exec(
-        "SELECT r.* FROM requests r JOIN users u ON u.id=r.created_by WHERE u.role=? ORDER BY r.created_at DESC" + limit,
+        "SELECT r.* FROM requests r JOIN users u ON u.id=r.created_by WHERE u.role=? ORDER BY r.created_at DESC",
         actor.role,
       ).toArray();
     } else {
-      rows = this.sql.exec("SELECT * FROM requests WHERE created_by=? ORDER BY created_at DESC" + limit, actor.id).toArray();
+      rows = this.sql.exec("SELECT * FROM requests WHERE created_by=? ORDER BY created_at DESC", actor.id).toArray();
     }
     const users = this.sql.exec("SELECT id,username,display_name,role FROM users").toArray();
     const names = new Map(users.map((user) => [user.id, user]));
     names.set("ngad", { display_name: "NGAD", role: "admin" });
-    const visible = actor.role === "director" ? rows.filter((row) => row.status === "pending_director") : rows;
-    const mapped = visible.map((row) => ({
+    const realizations = new Map();
+    for (const confirmation of this.sql.exec("SELECT request_id,role,actor_id AS actorId,actor_name AS actorName,realized_at AS realizedAt FROM request_realizations ORDER BY realized_at").toArray()) {
+      const { request_id, ...item } = confirmation;
+      if (!realizations.has(request_id)) realizations.set(request_id, []);
+      realizations.get(request_id).push(item);
+    }
+    const mapped = rows.map((row) => ({
+      realizedAt: row.realized_at,
+      realizations: realizations.get(row.id) || [],
+      canRealize: TARGET_ROLES.has(actor.role) && ["approved","forwarded"].includes(row.status) &&
+        (row.status === "approved" || JSON.parse(row.recipient_roles || "[]").includes(actor.role)) &&
+        !(realizations.get(row.id) || []).some(item => item.role === actor.role),
       id: row.id, requestNumber: row.request_number, title: row.title, body: row.body,
       status: row.status, directorNote: row.director_note, recipientRoles: JSON.parse(row.recipient_roles || "[]"),
       requestType: row.request_type, otherRequestType: row.other_request_type,
@@ -498,15 +559,19 @@ export class EPodnesociStore {
       createdAt: row.created_at, updatedAt: row.updated_at, decidedAt: row.decided_at,
       forwardedAt: row.forwarded_at,
       createdByName: names.get(row.created_by)?.display_name || "Корисник",
-      canForward: sectorUser && row.created_by === actor.id,
+      canForward: sectorUser && row.created_by === actor.id && !row.realized_at,
       createdByRole: ROLE_LABELS[names.get(row.created_by)?.role] || "",
       createdByRoleCode: names.get(row.created_by)?.role || "",
     }));
     const filtered = mapped.filter((item) => {
       if (sourceRole !== "all" && item.createdByRoleCode !== sourceRole) return false;
+      if (from || to) {
+        const day = currentSkopjeDate(new Date(item.createdAt));
+        if ((from && day < from) || (to && day > to)) return false;
+      }
       if (!search) return true;
-      const searchable = [item.applicantId, item.applicantName, item.createdByName,
-        item.applicantSector, item.applicantWing, item.createdByRole, item.title].join(" ").toLocaleLowerCase();
+      const searchable = [item.requestNumber, item.applicantId, item.applicantName, item.createdByName,
+        item.applicantSector, item.applicantWing, item.createdByRole, item.title, item.body, item.directorNote].join(" ").toLocaleLowerCase();
       return searchable.includes(search);
     });
     return json({ requests: filtered });
@@ -550,7 +615,8 @@ export class EPodnesociStore {
     // Preserve unresolved or approved-but-not-yet-forwarded requests, user
     // accounts, settings and audit records. Finished operational requests expire.
     this.sql.exec("INSERT OR IGNORE INTO offline_import_receipts(offline_id) SELECT offline_id FROM requests WHERE offline_id IS NOT NULL");
-    this.sql.exec("DELETE FROM requests WHERE status IN ('rejected','forwarded') AND updated_at < ?", cutoff);
+    this.sql.exec("DELETE FROM requests WHERE (status IN ('rejected','forwarded') OR realized_at IS NOT NULL) AND updated_at < ?", cutoff);
+    this.sql.exec("DELETE FROM request_realizations WHERE NOT EXISTS (SELECT 1 FROM requests WHERE id=request_id)");
     const dateCutoff = offsetDay(currentSkopjeDate(new Date(now)), -RETENTION_DAYS);
     this.sql.exec("DELETE FROM visit_bookings WHERE visit_date < ?", dateCutoff);
     this.sql.exec("DELETE FROM visits WHERE visit_date < ?", dateCutoff);
@@ -573,7 +639,7 @@ export class EPodnesociStore {
 
   listChatUsers(actor) {
     const users = this.sql.exec(
-      "SELECT id,username,display_name AS displayName,role FROM users WHERE enabled=1 AND id<>? ORDER BY display_name COLLATE NOCASE",
+      "SELECT id,username,display_name AS displayName,role FROM users WHERE enabled=1 AND id<>? AND role NOT IN ('prison_police','resocialization') ORDER BY display_name COLLATE NOCASE",
       actor.id,
     ).toArray();
     if (actor.id !== "ngad") users.unshift({ id: "ngad", username: "NGAD", displayName: "NGAD", role: "admin" });
@@ -618,7 +684,7 @@ export class EPodnesociStore {
     const peerId = cleanText(body?.peerUserId, 36);
     if (!peerId || peerId === actor.id) return json({ error: "Избери друг корисник." }, 400);
     const peer = peerId === "ngad" ? { id: "ngad" } :
-      this.sql.exec("SELECT id FROM users WHERE id=? AND enabled=1", peerId).toArray()[0];
+      this.sql.exec("SELECT id FROM users WHERE id=? AND enabled=1 AND role NOT IN ('prison_police','resocialization')", peerId).toArray()[0];
     if (!peer) return json({ error: "Корисникот не постои или е деактивиран." }, 404);
     const directKey = [actor.id, peerId].sort().join(":");
     let conversation = this.sql.exec("SELECT id FROM chat_conversations WHERE type='direct' AND direct_key=?", directKey).toArray()[0];
@@ -698,7 +764,7 @@ export class EPodnesociStore {
     for (const userId of userIds) {
       const user = userId === "ngad"
         ? { id: "ngad" }
-        : this.sql.exec("SELECT id FROM users WHERE id=? AND enabled=1", userId).toArray()[0];
+        : this.sql.exec("SELECT id FROM users WHERE id=? AND enabled=1 AND role NOT IN ('prison_police','resocialization')", userId).toArray()[0];
       if (!user) return json({ error: "Еден од избраните корисници не постои или е деактивиран." }, 404);
       if (this.isChatMember(conversationId, userId)) continue;
       this.sql.exec(
@@ -948,11 +1014,32 @@ export class EPodnesociStore {
     const recipients = Array.isArray(body?.recipients) ? [...new Set(body.recipients)] : [];
     if (!recipients.length || recipients.some((role) => !TARGET_ROLES.has(role))) return json({ error: "Избери главна капија и/или посетувална." }, 400);
     const item = this.sql.exec("SELECT * FROM requests WHERE id=? AND created_by=?", id, actor.id).toArray()[0];
-    if (!item || item.status !== "approved") return json({ error: "Може да се препрати само одобрено барање." }, 409);
+    if (!item || item.status !== "approved" || item.realized_at) return json({ error: "Може да се препрати само одобрено, нереализирано барање." }, 409);
     const now = new Date().toISOString();
     this.sql.exec("UPDATE requests SET status='forwarded',recipient_roles=?,updated_at=?,forwarded_at=? WHERE id=? AND status='approved'", JSON.stringify(recipients), now, now, id);
     this.sql.exec("INSERT INTO audit_events(actor_id,action,target_id) VALUES(?,?,?)", actor.id, "forward-request", id);
     return json({ ok: true, recipients });
+  }
+
+  realizeRequest(actor, id) {
+    if (!TARGET_ROLES.has(actor.role)) return json({ error: "forbidden" }, 403);
+    const item = this.sql.exec("SELECT * FROM requests WHERE id=?", id).toArray()[0];
+    if (!item || !["approved","forwarded"].includes(item.status)) return json({ error: "Барањето не е одобрено." }, 409);
+    const recipients = JSON.parse(item.recipient_roles || "[]");
+    if (item.status === "forwarded" && !recipients.includes(actor.role)) return json({ error: "forbidden" }, 403);
+    const previous = this.sql.exec("SELECT realized_at FROM request_realizations WHERE request_id=? AND role=?", id, actor.role).toArray()[0];
+    if (previous) return json({ ok: true, realizedAt: item.realized_at, confirmedAt: previous.realized_at });
+    const now = new Date().toISOString();
+    // Commit the confirmation, derived completion timestamp and audit atomically.
+    return this.ctx.storage.transactionSync(() => {
+      this.sql.exec("INSERT INTO request_realizations(request_id,role,actor_id,actor_name,realized_at) VALUES(?,?,?,?,?)", id, actor.role, actor.id, actor.display_name, now);
+      const done = new Set(this.sql.exec("SELECT role FROM request_realizations WHERE request_id=?", id).toArray().map(row => row.role));
+      const complete = item.status === "approved" || recipients.every(role => done.has(role));
+      const realizedAt = item.realized_at || (complete ? now : null);
+      this.sql.exec("UPDATE requests SET realized_at=?,updated_at=? WHERE id=?", realizedAt, now, id);
+      this.sql.exec("INSERT INTO audit_events(actor_id,action,target_id,created_at) VALUES(?,?,?,?)", actor.id, "realize-request:" + actor.role, id, now);
+      return json({ ok: true, realizedAt, confirmedAt: now });
+    });
   }
 
   async connectVisits(request, actor) {

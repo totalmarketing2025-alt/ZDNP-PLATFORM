@@ -46,3 +46,27 @@ The app uses the Worker's existing `sid` session cookie. Its value is stored in 
 - Chat messages and attachments are visible for 30 days; older pages can be loaded in the thread. Completed rejected/forwarded requests expire 30 days after the last update. Pending and approved-but-not-forwarded requests are protected from deletion. Visits expire 30 days after the visit date, not booking creation. Accounts, settings and audit records are retained; this is not a records-archive management module.
 - Select encrypted offline files through the native system file chooser before entering the file passphrase. The server keeps an opaque offline import ID receipt even after operational data expires, preventing reimport duplicates.
 - Daily Online recovery checkpoint: 17:30 Europe/Skopje, including daylight saving. NGAD can see the latest successful day. It uses Cloudflare SQLite Durable Object PITR, including KV attachments, within Cloudflare's 30-day recovery window. A checkpoint is **not an independent exported/offsite backup**. No automatic restore endpoint is exposed. Deployment requires the updated Worker and cron trigger; use authorized Cloudflare recovery procedures and test restores against non-production data. Previously expired data cannot be reconstructed.
+
+## Windows operational upgrade (0.3.0+7)
+
+- Profiles aggregate each account's retained requests across types and statuses,
+  including approved/forwarded and realized/awaiting realization. Director and
+  NGAD can view user/department analytics and export or print PDF. Counts are
+  not lifetime totals after operational retention.
+- Director can view all request statuses, search content, ID, creator, department
+  and filter by creation period (Skopje calendar days), with larger request text.
+- Prison police and resocialization accounts are read-only for all departments'
+  requests, with PDF printing/download; the API denies chat, visits, analytics
+  for other accounts and mutation routes.
+- Main gate/visitation can confirm approved requests; if forwarded to both,
+  both must confirm. If not forwarded, either confirmation completes the
+  request; another department can still independently record its own confirmation.
+  A completed request cannot be forwarded again. Existing source scope remains.
+- Confirmation actor, time and approval time appear in the list and PDFs.
+  Database changes are additive; existing request IDs and decisions are retained.
+- The online installer keeps its AppId, executable and destination. Close the
+  application and launch the new installer over the old one, without uninstalling.
+  Secure storage and server data are not installer-managed. Back up any local
+  exports before upgrade. The offline installer keeps its independent AppId
+  and same-user local data directory. CI checks repeat installation and sentinel
+  preservation; it does not replace interactive Windows acceptance testing.

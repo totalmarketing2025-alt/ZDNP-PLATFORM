@@ -66,6 +66,15 @@ if (-not $target -or -not $iconPath) {
   Write-Host "Desktop shortcut target and branded icon verified."
 }
 
+# Run setup over an existing installation without invoking its uninstaller.
+$sentinel = Join-Path $installPath "upgrade-preserve-test.txt"
+Set-Content -LiteralPath $sentinel -Value "preserve" -NoNewline
+$upgrade = Start-Process -FilePath $installer.FullName -ArgumentList @("/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-", "/TASKS=desktopicon") -Wait -PassThru
+if ($upgrade.ExitCode -ne 0) { throw "In-place setup failed ($($upgrade.ExitCode))." }
+if (!(Test-Path $appExe) -or (Get-Content -LiteralPath $sentinel -Raw) -ne "preserve") { throw "In-place setup failed to preserve existing installation." }
+if ((Get-ChildItem $installPath -Filter "unins*.exe").Count -ne 1) { throw "In-place setup registered a second uninstaller." }
+Remove-Item -LiteralPath $sentinel
+Write-Host "In-place setup smoke check passed; existing installation directory and sentinel retained."
 $uninstallProcess = Start-Process -FilePath $uninstaller -ArgumentList @("/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART") -Wait -PassThru
 if ($uninstallProcess.ExitCode -ne 0) { throw "Uninstaller exited with code $($uninstallProcess.ExitCode)." }
 if (Test-Path $appExe) { throw "Uninstall left the application executable behind." }

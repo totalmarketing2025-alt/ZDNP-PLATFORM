@@ -21,6 +21,8 @@ const roles = <String, String>{
   'internal_clinic': 'Интерна амбуланта',
   'main_gate': 'Главна капија',
   'visitation': 'Посетувална',
+  'prison_police': 'Затворска полиција',
+  'resocialization': 'Ресоцијализација',
 };
 
 const institutionSectorChoices = <String>[
@@ -53,6 +55,20 @@ String? normalizeInstitutionSector(Object? raw) {
 }
 const sourceRoles = {'closed_unit', 'open_unit', 'semi_open_unit', 'female_unit', 'internal_clinic'};
 const receiverRoles = {'main_gate', 'visitation'};
+const observerRoles = {'prison_police', 'resocialization'};
+const requestStatsLabels = <String, String>{
+  'total': 'Вкупно испратени', 'molba': 'Молби', 'baranje': 'Барања', 'other': 'Други поднесоци',
+  'approved': 'Одобрени', 'rejected': 'Одбиени', 'pending': 'Неразгледани',
+  'realized': 'Реализирани', 'awaitingRealization': 'Чекаат реализација',
+};
+String requestDay(DateTime day) => '${day.year}-${day.month.toString().padLeft(2, '0')}-${day.day.toString().padLeft(2, '0')}';
+bool matchesRequestStatus(Map item, String status) => switch (status) {
+  'all' => true,
+  'approved' => item['status'] == 'approved' || item['status'] == 'forwarded',
+  'realized' => item['realizedAt'] != null,
+  'awaiting' => (item['status'] == 'approved' || item['status'] == 'forwarded') && item['realizedAt'] == null,
+  _ => item['status'] == status,
+};
 const refreshInterval = Duration(seconds: 5);
 const visitCapacity = 16;
 
@@ -370,28 +386,39 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
   bool updatingLanVisualMode = false;
   bool refreshingLanVisualMode = false;
   String selectedRequestStatus = 'all';
+  DateTimeRange? requestPeriod;
+  Map<String, dynamic>? profileData;
+  List<dynamic>? analytics;
+  String analyticsGroup = 'all';
+  bool realizing = false;
 
   String get role => widget.user['role']?.toString() ?? '';
   bool get admin => role == 'admin';
   bool get source => sourceRoles.contains(role);
   bool get receiver => receiverRoles.contains(role);
+  bool get observer => observerRoles.contains(role);
+  bool get director => role == 'director';
+  bool get canSeeAnalytics => admin || director;
+  String? get fromDay => requestPeriod == null ? null : requestDay(requestPeriod!.start);
+  String? get toDay => requestPeriod == null ? null : requestDay(requestPeriod!.end);
 
   List<dynamic> get visibleRequests => selectedRequestStatus == 'all'
       ? requests
       : requests.where((raw) {
           final item = Map<String, dynamic>.from(raw as Map);
-          return item['status']?.toString() == selectedRequestStatus;
+          return matchesRequestStatus(item, selectedRequestStatus);
         }).toList();
 
   int get requestCountForStatus => requests.where((raw) {
         final item = Map<String, dynamic>.from(raw as Map);
-        return selectedRequestStatus == 'all' || item['status']?.toString() == selectedRequestStatus;
+        return matchesRequestStatus(item, selectedRequestStatus);
       }).length;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    if (director) selectedRequestStatus = 'pending_director';
     load();
     _loadUnreadChats();
     _connectChatNotifications();
@@ -415,7 +442,7 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
   }
 
   Future<void> _refreshLanVisualMode() async {
-    if (refreshingLanVisualMode) return;
+    if (observer || refreshingLanVisualMode) return;
     refreshingLanVisualMode = true;
     try {
       final mode = await widget.api.systemMode();
@@ -492,7 +519,7 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
   }
 
   Future<void> _loadUnreadChats() async {
-    if (unreadLoadInFlight) return;
+    if (observer || unreadLoadInFlight) return;
     unreadLoadInFlight = true;
     try {
       final items = await widget.api.chatConversations();
@@ -507,6 +534,7 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
   }
 
   Future<void> _connectChatNotifications() async {
+    if (observer) return;
     try {
       final connected = await widget.api.connectChatLive();
       if (!mounted) {
@@ -550,15 +578,29 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
     final generation = requestSearchGeneration;
     final query = requestSearchController.text;
     final group = selectedRequestGroup;
+    final from = fromDay;
+    final to = toDay;
     if (!silent) setState(() { if (requests.isEmpty) loading = true; error = null; });
     try {
       final nextUsers = admin ? await widget.api.users() : users;
-      final next = await widget.api.requests(search: query, sourceRole: group);
+      final next = await widget.api.requests(search: query, sourceRole: group, from: from, to: to);
+      // Older servers can still serve the existing requests during rollout.
+      Map<String, dynamic>? nextProfile;
+      List<dynamic>? nextAnalytics;
+      try {
+        final response = await widget.api.profile();
+        nextProfile = Map<String, dynamic>.from(response['profile'] as Map);
+        if (canSeeAnalytics) nextAnalytics = await widget.api.requestAnalytics();
+      } on ApiException catch (e) {
+        if (e.statusCode != 404) rethrow;
+      }
       if (!mounted) return;
       setState(() {
         users = nextUsers;
+        profileData = nextProfile;
+        analytics = nextAnalytics;
         if (generation == requestSearchGeneration &&
-            query == requestSearchController.text && group == selectedRequestGroup) {
+            query == requestSearchController.text && group == selectedRequestGroup && from == fromDay && to == toDay) {
           requests = next;
           requestSearchError = null;
         }
@@ -568,7 +610,7 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
       if (mounted) {
         setState(() {
         error = e is ApiException ? e.message : 'Не можам да ги вчитам податоците.';
-        if (e is ApiException && e.statusCode == 401) { requests = const []; users = const []; }
+        if (e is ApiException && e.statusCode == 401) { requests = const []; users = const []; profileData = null; analytics = null; }
         });
       }
     } finally {
@@ -604,6 +646,7 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
       final results = await widget.api.requests(
         search: requestSearchController.text,
         sourceRole: selectedRequestGroup,
+        from: fromDay, to: toDay,
       );
       if (!mounted || generation != requestSearchGeneration) return;
       setState(() => requests = results);
@@ -1421,7 +1464,7 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
               ),
         actions: [
           IconButton(tooltip: 'Освежи податоци', onPressed: manualRefresh, icon: const Icon(Icons.refresh)),
-          IconButton(
+          if (!observer) IconButton(
             tooltip: unreadChatCount > 0 ? 'Внатрешен чат · $unreadChatCount непрочитани' : 'Внатрешен чат',
             onPressed: () => Navigator.of(context).push(
               MaterialPageRoute(
@@ -1481,7 +1524,7 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
                   child: ListTile(
                     leading: const CircleAvatar(
                       backgroundColor: Color(0xFF147A70),
-                      child: Icon(Icons.verified_user_outlined,
+                      child: Icon(Icons.person_outline,
                           color: Colors.white),
                     ),
                     title: Text('Добредојде, $name',
@@ -1492,13 +1535,15 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
                   ),
                 ),
                 const SizedBox(height: 12),
-                lanVisualModeCard(),
+                profileCard(),
+                if (canSeeAnalytics) analyticsCard(),
+                if (!observer) lanVisualModeCard(),
                 if (admin) Card(child: ListTile(
                   leading: const Icon(Icons.backup_outlined),
                   title: const Text('Дневна резервна точка · 17:30'),
                   subtitle: Text(backupDate == null ? 'Нема потврдена резервна точка' : 'Последна потврдена точка: $backupDate (Скопје)'),
                 )),
-                visitsTile(),
+                if (!observer) visitsTile(),
                 const SizedBox(height: 12),
                 if (admin || source)
                   Align(
@@ -1545,7 +1590,7 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
                     child: Text('Завршените поднесоци се чуваат 30 дена; активните остануваат до обработка.'),
                   ),
                   requestSearchPanel(),
-                  if (source) sectorRequestStatusPanel(),
+                  sectorRequestStatusPanel(),
                   if (requestSearchError != null)
                     Padding(
                       padding: const EdgeInsets.only(bottom: 10),
@@ -1562,12 +1607,12 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
                                 selectedRequestGroup != 'all'
                             ? 'Нема поднесоци што одговараат на пребарувањето.'
                             : role == 'director'
-                                ? 'Нема барања што чекаат одлука.'
+                                ? 'Нема поднесоци за избраниот статус.'
                                 : receiver
                                     ? 'Нема одобрени барања.'
                                     : source
                                         ? 'Нема поднесоци од секторот за избраниот статус.'
-                                        : 'Сè уште немаш испратено барања.'),
+                                        : 'Нема поднесоци за избраниот преглед.'),
                       ),
                     )
                   else
@@ -1666,6 +1711,144 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
         ),
       );
 
+  Widget statsTiles(Map stats) => Wrap(
+    spacing: 10, runSpacing: 10,
+    children: requestStatsLabels.entries.map((entry) => SizedBox(
+      width: 158,
+      child: DecoratedBox(
+        decoration: BoxDecoration(color: Theme.of(context).colorScheme.surfaceContainerHighest,
+          borderRadius: BorderRadius.circular(10)),
+        child: Padding(padding: const EdgeInsets.all(12),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text('${stats[entry.key] ?? 0}', style: Theme.of(context).textTheme.headlineSmall),
+            Text(entry.value),
+          ])),
+      ),
+    )).toList(),
+  );
+
+  Widget profileCard() => Card(
+    child: ExpansionTile(
+      leading: const Icon(Icons.account_circle_outlined),
+      title: const Text('Мој профил'),
+      subtitle: Text('@${widget.user['username'] ?? ''} · ${profileData?['roleLabel'] ?? roles[role] ?? 'Администратор'}'),
+      initiallyExpanded: true,
+      childrenPadding: const EdgeInsets.all(12),
+      children: [
+        if (profileData == null) const Text('Статистиката засега не е достапна.')
+        else statsTiles(profileData!['stats'] as Map),
+        const Padding(padding: EdgeInsets.only(top: 8), child: Text('Статистика за поднесоците што се зачувани во системот. Одобрените ги вклучуваат и реализираните.')),
+      ],
+    ),
+  );
+
+  List<Map<String, dynamic>> get analyticsRows => (analytics ?? const [])
+      .map((raw) => Map<String, dynamic>.from(raw as Map))
+      .where((item) => analyticsGroup == 'all' || item['role'] == analyticsGroup).toList();
+
+  Map<String, int> analyticsTotal(List<Map<String, dynamic>> rows) => {
+    for (final key in requestStatsLabels.keys)
+      key: rows.fold<int>(0, (sum, row) => sum + ((row['stats'] as Map)[key] as num).toInt()),
+  };
+
+  Widget analyticsCard() => Card(
+    child: ExpansionTile(
+      leading: const Icon(Icons.analytics_outlined),
+      title: const Text('Аналитика на корисници'),
+      subtitle: const Text('По корисник и одделение'),
+      childrenPadding: const EdgeInsets.all(12),
+      children: [
+        DropdownButtonFormField<String>(
+          initialValue: analyticsGroup,
+          decoration: const InputDecoration(labelText: 'Одделение / служба', border: OutlineInputBorder()),
+          items: [const DropdownMenuItem(value: 'all', child: Text('Сите корисници')),
+            const DropdownMenuItem(value: 'admin', child: Text('Централен администратор')),
+            ...roles.entries.map((entry) => DropdownMenuItem(value: entry.key, child: Text(entry.value)))],
+          onChanged: (value) { if (value != null) setState(() => analyticsGroup = value); },
+        ),
+        const SizedBox(height: 12),
+        if (analytics == null) const Text('Аналитиката не е достапна.')
+        else ...[
+          statsTiles(analyticsTotal(analyticsRows)),
+          const SizedBox(height: 12),
+          Wrap(spacing: 8, runSpacing: 8, children: [
+            OutlinedButton.icon(onPressed: () => exportAnalytics(false), icon: const Icon(Icons.print_outlined), label: const Text('Печати аналитика')),
+            OutlinedButton.icon(onPressed: () => exportAnalytics(true), icon: const Icon(Icons.download_outlined), label: const Text('Преземи PDF')),
+          ]),
+          ...analyticsRows.map((item) => ExpansionTile(
+            title: Text('${item['displayName']} · @${item['username']}'),
+            subtitle: Text('${item['roleLabel']} · ${item['enabled'] == 1 ? 'Активен' : 'Неактивен'} · Испратени: ${(item['stats'] as Map)['total']}'),
+            childrenPadding: const EdgeInsets.all(8),
+            children: [statsTiles(item['stats'] as Map)],
+          )),
+        ],
+      ],
+    ),
+  );
+
+  Future<void> exportAnalytics(bool save) async {
+    try {
+      final rows = analyticsRows;
+      final group = analyticsGroup == 'all' ? 'Сите корисници' : roles[analyticsGroup] ?? 'Централен администратор';
+      final regular = await PdfGoogleFonts.notoSansRegular();
+      final bold = await PdfGoogleFonts.notoSansBold();
+      final document = pw.Document(theme: pw.ThemeData.withFont(base: regular, bold: bold));
+      document.addPage(pw.MultiPage(
+        pageFormat: PdfPageFormat.a4.landscape,
+        margin: const pw.EdgeInsets.all(30),
+        maxPages: 200,
+        build: (_) => [
+          pw.Text('ЗДНП · Аналитика на поднесоци', style: pw.TextStyle(font: bold, fontSize: 19)),
+          pw.Text('$group · ${formatLocalTimestamp(DateTime.now().toIso8601String())}'),
+          pw.Text('Зачувани поднесоци · одобрените ги вклучуваат и реализираните.', style: const pw.TextStyle(fontSize: 10)),
+          pw.SizedBox(height: 12),
+          pw.TableHelper.fromTextArray(
+            headers: ['Корисник / служба', ...requestStatsLabels.values],
+            data: [
+              ...rows.map((item) => ['${item['displayName']} (@${item['username']}) · ${item['roleLabel']}', ...requestStatsLabels.keys.map((key) => '${(item['stats'] as Map)[key]}')]),
+              ['Вкупно', ...requestStatsLabels.keys.map((key) => '${analyticsTotal(rows)[key]}')],
+            ],
+            cellStyle: const pw.TextStyle(fontSize: 8),
+            headerStyle: pw.TextStyle(font: bold, fontSize: 8),
+            headerDecoration: const pw.BoxDecoration(color: PdfColors.grey200),
+            columnWidths: {0: const pw.FlexColumnWidth(3)},
+          ),
+        ],
+      ));
+      final bytes = await document.save();
+      if (save) {
+        await file_picker.FilePicker.saveFile(fileName: 'ZDNP-Analitika.pdf', bytes: bytes,
+          mimeType: 'application/pdf', dialogTitle: 'Зачувај аналитика');
+      } else {
+        await Printing.layoutPdf(name: 'ZDNP-Analitika.pdf', onLayout: (_) async => bytes);
+      }
+    } catch (_) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Извозот на аналитика не успеа.')));
+    }
+  }
+
+  Future<void> confirmRealization(Map<String, dynamic> item) async {
+    if (realizing) return;
+    final ok = await showDialog<bool>(context: context, builder: (d) => AlertDialog(
+      title: const Text('Потврда на реализација'),
+      content: Text('Потврди дека е постапено по поднесокот ${item['requestNumber']}. Ќе се запишат твоето име, датум и време.'),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(d, false), child: const Text('Откажи')),
+        FilledButton(onPressed: () => Navigator.pop(d, true), child: const Text('Потврди')),
+      ],
+    ));
+    if (!mounted || ok != true || realizing) return;
+    setState(() => realizing = true);
+    try {
+      await widget.api.realizeRequest(item['id'].toString());
+      await load();
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e is ApiException ? e.message : 'Потврдата не успеа.')));
+    } finally {
+      if (mounted) setState(() => realizing = false);
+    }
+  }
+
   Widget requestSearchPanel() => Card(
         child: Padding(
           padding: const EdgeInsets.all(16),
@@ -1686,7 +1869,7 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
                 maxLength: 120,
                 decoration: InputDecoration(
                   labelText: 'Пребарај поднесоци',
-                  hintText: 'ID број или име и презиме',
+                  hintText: 'ID, име, број, испраќач или содржина',
                   prefixIcon: const Icon(Icons.search),
                   suffixIcon: requestSearchController.text.isEmpty
                       ? null
@@ -1725,6 +1908,26 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
                 },
               ),
               const SizedBox(height: 8),
+              Wrap(spacing: 8, runSpacing: 4, children: [
+                OutlinedButton.icon(
+                  icon: const Icon(Icons.date_range),
+                  label: Text(requestPeriod == null ? 'Период' : '${fromDay!} — ${toDay!}'),
+                  onPressed: () async {
+                    final date = DateTime.now();
+                    final period = await showDateRangePicker(context: context,
+                      firstDate: DateTime(2020), lastDate: DateTime(date.year + 1),
+                      initialDateRange: requestPeriod);
+                    if (mounted && period != null) {
+                      setState(() => requestPeriod = period);
+                      await searchRequests();
+                    }
+                  },
+                ),
+                if (requestPeriod != null) TextButton(onPressed: () {
+                  setState(() => requestPeriod = null); searchRequests();
+                }, child: const Text('Исчисти период')),
+              ]),
+              const SizedBox(height: 8),
               Row(
                 children: [
                   if (searchingRequests)
@@ -1744,27 +1947,19 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
       );
 
   Widget sectorRequestStatusPanel() {
-    final counts = <String, int>{
-      'all': requests.length,
-      'pending_director': requests.where((raw) => (raw as Map)['status'] == 'pending_director').length,
-      'approved': requests.where((raw) => (raw as Map)['status'] == 'approved').length,
-      'rejected': requests.where((raw) => (raw as Map)['status'] == 'rejected').length,
-      'forwarded': requests.where((raw) => (raw as Map)['status'] == 'forwarded').length,
-    };
     const labels = <String, String>{
-      'all': 'Сите',
-      'pending_director': 'Чекаат',
-      'approved': 'Одобрени',
-      'rejected': 'Одбиени',
-      'forwarded': 'Препратени',
+      'all': 'Сите', 'pending_director': 'Неразгледани', 'approved': 'Одобрени',
+      'rejected': 'Одбиени', 'forwarded': 'Препратени', 'realized': 'Реализирани',
+      'awaiting': 'Чекаат реализација',
     };
+    final counts = {for (final key in labels.keys) key: requests.where((raw) => matchesRequestStatus(raw as Map, key)).length};
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(14),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text('Статус на поднесоци од секторот',
+            const Text('Статус на поднесоци',
                 style: TextStyle(fontWeight: FontWeight.w700)),
             const SizedBox(height: 8),
             Wrap(
@@ -1879,6 +2074,10 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
                   color: status == 'rejected' ? PdfColors.red900 : PdfColors.orange900),
             ),
           ),
+        if (item['decidedAt'] != null) field('Датум и време на одлука', formatLocalTimestamp(item['decidedAt'])),
+        if (approved) field('Реализација', item['realizedAt'] == null ? 'Чека реализација' : formatLocalTimestamp(item['realizedAt'])),
+        for (final raw in item['realizations'] as List? ?? const [])
+          field('Постапено · ${roles[raw['role']] ?? raw['role']}', '${raw['actorName']} · ${formatLocalTimestamp(raw['realizedAt'])}'),
         pw.SizedBox(height: 4),
         pw.Text('ПОДАТОЦИ ЗА ПОДНОСИТЕЛОТ',
             style: pw.TextStyle(font: bold, fontSize: 12, color: PdfColors.blueGrey900)),
@@ -2009,7 +2208,7 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               Text(item['title']?.toString() ?? 'Барање',
-                  style: Theme.of(context).textTheme.titleMedium),
+                  style: director ? Theme.of(context).textTheme.titleLarge : Theme.of(context).textTheme.titleMedium),
               Chip(
                 label: Text(statusText),
                 backgroundColor: color.withValues(alpha: .12),
@@ -2038,7 +2237,15 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
               ),
           ],
           const SizedBox(height: 10),
-          SelectableText(item['body']?.toString() ?? ''),
+          SelectableText(item['body']?.toString() ?? '', style: director ? const TextStyle(fontSize: 19, height: 1.5) : null),
+          if (item['decidedAt'] != null)
+            Text('Одлука: ${formatLocalTimestamp(item['decidedAt'])}'),
+          if (approved || forwarded)
+            Padding(padding: const EdgeInsets.only(top: 8),
+              child: Text(item['realizedAt'] == null ? 'Чека реализација' : 'Реализирано: ${formatLocalTimestamp(item['realizedAt'])}',
+                style: const TextStyle(fontWeight: FontWeight.bold))),
+          for (final raw in item['realizations'] as List? ?? const [])
+            Text('Постапено · ${roles[raw['role']] ?? raw['role']} · ${raw['actorName']} · ${formatLocalTimestamp(raw['realizedAt'])}'),
           if ((item['directorNote']?.toString() ?? '').isNotEmpty) ...[
             const SizedBox(height: 10),
             Container(
@@ -2048,7 +2255,7 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
                 color: const Color(0xFF16804A).withValues(alpha: .08),
                 borderRadius: BorderRadius.circular(10),
               ),
-              child: Text('Одговор од директор: ${item['directorNote']}'),
+              child: Text('Одговор од директор: ${item['directorNote']}', style: director ? const TextStyle(fontSize: 17, height: 1.4) : null),
             ),
           ],
           Align(
@@ -2097,6 +2304,11 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
                   onPressed: () => review(item),
                   child: const Text('Разгледај барање')),
             ),
+          if (receiver && item['canRealize'] == true)
+            Align(alignment: Alignment.centerRight, child: FilledButton.icon(
+              onPressed: realizing ? null : () => confirmRealization(item),
+              icon: const Icon(Icons.check_circle_outline), label: const Text('Потврди дека е постапено'),
+            )),
           if (source && approved && item['canForward'] == true)
             Align(
               alignment: Alignment.centerRight,

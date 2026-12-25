@@ -42,3 +42,14 @@ The offline app has no chat or shared visit calendar; those are in the main auth
 - A per-user Windows scheduled task runs daily at 17:30 local PC time, even when the app is closed if the user is signed in. A missed task catches up at the next app launch; the daily folder includes the actual completion time. Ensure the PC time zone is Europe/Skopje. When task registration fails, the UI warns and runs backup while the app is open.
 - The status auto-refreshes every 5 seconds and has a manual refresh button. Uninstall removes the scheduled task, not encrypted data.
 - CI produces `ZDNP-Offline-Setup.exe` and the existing portable client; install .NET Framework 4.8 first. Modern Inno Setup compatibility can differ from the Windows 7-compatible portable executable; use the portable build on Windows 7 SP1 if the installer is unsupported. Windows 7 remains out of support.
+
+## Windows 0.3.0 installer
+
+This installer keeps the previous AppId, installation path, encrypted envelope
+format and local `%LOCALAPPDATA%\ZDNP\Offline` records/backups. Upgrade by closing
+the app and running the new setup using the same Windows account; do not
+uninstall first. The existing daily backup task is registered again in place.
+The offline app remains a form/export tool; online profiles, analytics and
+realization confirmations require the online e-PODNESOCI client and Worker.
+The portable variant is upgraded by replacing the program files after closing
+the app, not the encrypted records. Take a backup before updating.

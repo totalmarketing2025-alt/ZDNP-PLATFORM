@@ -29,6 +29,11 @@ function makeStore() {
   const ctx = {
     storage: {
       sql,
+      transactionSync: (callback) => {
+        sql.db.exec("BEGIN");
+        try { const result = callback(); sql.db.exec("COMMIT"); return result; }
+        catch (error) { sql.db.exec("ROLLBACK"); throw error; }
+      },
       getAlarm: async () => alarmAt,
       getBookmarkForTime: async (time) => "test-bookmark-" + time,
       setAlarm: async (value) => { alarmAt = value; },
@@ -346,6 +351,75 @@ test("source users submit structured requests and director sees every field", as
     assert.equal((await afterForward.json()).requests.length, 1,
       `${role} continues to see it after forwarding`);
   }
+
+  // Director's search includes every status; observers see all departments
+  // but cannot change data or connect to chats and visits.
+  const directorHistory = (await (await send(store, "/api/requests", { cookie: directorCookie })).json()).requests;
+  assert.equal(directorHistory.length, 3);
+  assert.ok(directorHistory.some(row => row.status === "rejected"));
+  assert.ok(directorHistory.some(row => row.status === "forwarded" && row.decidedAt));
+  const noOldRows = await send(store, "/api/requests?to=2000-01-01", { cookie: directorCookie });
+  assert.equal((await noOldRows.json()).requests.length, 0);
+  assert.equal((await send(store, "/api/requests?from=2026-02-30", { cookie: directorCookie })).status, 400);
+  let observers = [];
+  for (const observerRole of ["prison_police", "resocialization"]) {
+    const cookie = await createAndLogin(observerRole, observerRole, observerRole, "simulation-observer-password");
+    observers.push(cookie);
+    const items = (await (await send(store, "/api/requests", { cookie })).json()).requests;
+    assert.equal(items.length, 3);
+    assert.equal(items.every(row => !row.canRealize && !row.canForward), true);
+    for (const [path, method] of [
+      ["/api/requests","POST"], ["/api/visits","GET"], ["/api/visits","POST"],
+      ["/api/visit-bookings","GET"], ["/api/chat/conversations","GET"],
+      ["/api/chat/live","GET"], ["/api/visits/live","GET"], ["/api/request-analytics","GET"],
+      ["/api/users","GET"], [`/api/requests/${submittedBody.id}/decision`,"POST"],
+      [`/api/requests/${submittedBody.id}/realize`,"POST"],
+      [`/api/requests/${submittedBody.id}/forward`,"POST"],
+    ]) {
+      const response = await send(store, path, { cookie, method, ...(method === "POST" ? { body: {} } : {}) });
+      assert.equal(response.status, 403, observerRole + " " + path);
+    }
+    const own = (await (await send(store, "/api/profile", { cookie })).json()).profile;
+    assert.equal(own.stats.total, 0);
+  }
+  const profile = (await (await send(store, "/api/profile", { cookie: staffCookie })).json()).profile;
+  assert.equal(profile.stats.total, 2);
+  assert.equal(profile.stats.approved, 1);
+  assert.equal(profile.stats.rejected, 1);
+  assert.equal(profile.stats.pending, 0);
+  const peerProfile = (await (await send(store, "/api/profile", { cookie: peerCookie })).json()).profile;
+  assert.equal(peerProfile.stats.pending, 1);
+  assert.equal((await send(store, "/api/request-analytics", { cookie: staffCookie })).status, 403);
+  const analytics = (await (await send(store, "/api/request-analytics", { cookie: directorCookie })).json()).users;
+  assert.ok(analytics.some(user => user.username === "caseworker" && user.stats.awaitingRealization === 1));
+  assert.ok(analytics.some(user => user.username === "caseworker.two" && user.stats.pending === 1));
+  assert.equal(analytics.some(user => "password_hash" in user), false);
+  const realizedPath = `/api/requests/${submittedBody.id}/realize`;
+  const doRealize = (cookie, path = realizedPath) => send(store, path, { cookie, method: "POST", body: {} });
+  assert.equal((await doRealize(gateCookie)).status, 403, "Non-recipient cannot realize forwarded request");
+  assert.equal((await doRealize(staffCookie)).status, 403);
+  assert.equal((await doRealize(visitationCookie, `/api/requests/${peerSubmissionBody.id}/realize`)).status, 409);
+  const confirmation = await (await doRealize(visitationCookie)).json();
+  assert.ok(confirmation.realizedAt && confirmation.confirmedAt);
+  const repeated = await (await doRealize(visitationCookie)).json();
+  assert.equal(repeated.confirmedAt, confirmation.confirmedAt);
+  for (const cookie of [staffCookie, peerCookie, directorCookie, gateCookie, visitationCookie, ...observers]) {
+    const visible = (await (await send(store, "/api/requests?q=000123456", { cookie })).json()).requests[0];
+    assert.equal(visible.realizedAt, confirmation.realizedAt);
+    assert.equal(visible.realizations.length, 1);
+    assert.equal(visible.realizations[0].actorName, "Visitation");
+  }
+  assert.equal((await (await send(store, "/api/profile", { cookie: staffCookie })).json()).profile.stats.realized, 1);
+  // Two recipients must both confirm; the first timestamp remains unchanged.
+  await send(store, `/api/requests/${peerSubmissionBody.id}/decision`, { cookie: directorCookie, method: "POST", body: { decision: "approve" } });
+  await send(store, `/api/requests/${peerSubmissionBody.id}/forward`, { cookie: peerCookie, method: "POST", body: { recipients: ["main_gate", "visitation"] } });
+  const bothPath = `/api/requests/${peerSubmissionBody.id}/realize`;
+  const first = await (await doRealize(gateCookie, bothPath)).json();
+  assert.equal(first.realizedAt, null);
+  const second = await (await doRealize(visitationCookie, bothPath)).json();
+  assert.ok(second.realizedAt);
+  assert.equal((await (await doRealize(gateCookie, bothPath)).json()).confirmedAt, first.confirmedAt);
+  assert.equal((await (await send(store, "/api/profile", { cookie: peerCookie })).json()).profile.stats.realized, 1);
 
   const invalidVisit = await send(store, "/api/requests", {
     method: "POST",

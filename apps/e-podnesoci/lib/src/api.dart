@@ -61,6 +61,17 @@ class PortalApi {
 
   Future<Map<String, dynamic>> me() => get('/api/me');
 
+  Future<Map<String, dynamic>> profile() => get('/api/profile');
+
+  Future<List<dynamic>> requestAnalytics() async {
+    final result = await get('/api/request-analytics');
+    return result['users'] as List<dynamic>? ?? const [];
+  }
+
+  Future<void> realizeRequest(String id) async {
+    await post('/api/requests/$id/realize', const {});
+  }
+
   Future<Map<String, dynamic>> backupStatus() => get('/api/system/backup');
 
   Future<Map<String, dynamic>> systemMode() => get('/api/system/mode');
@@ -97,10 +108,14 @@ class PortalApi {
   Future<List<dynamic>> requests({
     String search = '',
     String sourceRole = 'all',
+    String? from,
+    String? to,
   }) async {
     final parameters = <String, String>{};
     if (search.trim().isNotEmpty) parameters['q'] = search.trim();
     if (sourceRole != 'all') parameters['sourceRole'] = sourceRole;
+    if (from != null) parameters['from'] = from;
+    if (to != null) parameters['to'] = to;
     final query = parameters.isEmpty
         ? ''
         : '?${Uri(queryParameters: parameters).query}';
