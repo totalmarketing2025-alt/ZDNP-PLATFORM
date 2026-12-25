@@ -35,12 +35,12 @@ $content = Get-Content -Raw -Encoding UTF8 $mainCpp
 $entry = 'FlutterWindow window\(project\);'
 if ([regex]::Matches($content,$entry).Count -ne 1) { throw "Flutter runner entry changed." }
 $content = [regex]::Replace($content,$entry,@'
-HANDLE instance = CreateMutexW(nullptr, FALSE, L"Local\\ZDNPOnlineClient");
-  if (!instance) return EXIT_FAILURE;
+HANDLE zdnp_instance_mutex = CreateMutexW(nullptr, FALSE, L"Local\\ZDNPOnlineClient");
+  if (!zdnp_instance_mutex) return EXIT_FAILURE;
   if (GetLastError() == ERROR_ALREADY_EXISTS) {
     HWND existing = FindWindowW(nullptr, L"e-PODNESOCI - Idrizovo");
     if (existing) PostMessageW(existing, WM_APP + 49, 0, 0);
-    CloseHandle(instance);
+    CloseHandle(zdnp_instance_mutex);
     return EXIT_SUCCESS;
   }
   FlutterWindow window(project);
