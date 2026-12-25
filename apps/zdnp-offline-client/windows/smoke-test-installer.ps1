@@ -16,6 +16,7 @@ try {
     if (!(Test-Path $installedExe)) { throw 'Installed executable missing.' }
     $test = Start-Process -FilePath $installedExe -ArgumentList '--self-test' -Wait -PassThru
     if ($test.ExitCode -ne 0) { throw 'Installed offline backup self-test failed.' }
+    & "../../windows-background-smoke.ps1" -Exe $installedExe -Title "ZDNP · е‑Поднесоци офлајн"
     $sentinel = Join-Path $target 'upgrade-preserve-test.txt'
     Set-Content -LiteralPath $sentinel -Value 'preserve' -NoNewline
     $dataRoot = Join-Path $env:LOCALAPPDATA 'ZDNP/Offline'
@@ -27,7 +28,13 @@ try {
         if ($upgrade.ExitCode -ne 0) { throw "Offline in-place setup failed ($($upgrade.ExitCode))." }
         if (!(Test-Path $installedExe) -or (Get-Content -LiteralPath $sentinel -Raw) -ne 'preserve' -or (Get-Content -LiteralPath $dataSentinel -Raw) -ne 'local-data') { throw 'Installer did not preserve existing installation or local data.' }
         if ((Get-ChildItem $target -Filter 'unins*.exe').Count -ne 1) { throw 'Duplicate uninstall registration.' }
-        Write-Host 'Offline in-place setup retained installation and local data.'
+        $root = Join-Path $env:LOCALAPPDATA 'ZDNP/UpgradeBackups/Offline'
+        $snapshot = Get-ChildItem -LiteralPath $root -Directory | Sort-Object Name -Descending | Where-Object { Test-Path (Join-Path $_.FullName 'verified.txt') } | Select-Object -First 1
+        if (-not $snapshot) { throw 'Verified offline upgrade snapshot missing.' }
+        $copy = Join-Path $snapshot.FullName ('offline-data/' + [IO.Path]::GetFileName($dataSentinel))
+        if ((Get-FileHash $copy).Hash -ne (Get-FileHash $dataSentinel).Hash) { throw 'Offline data snapshot differs.' }
+        if ((Get-FileHash (Join-Path $snapshot.FullName 'application/upgrade-preserve-test.txt')).Hash -ne (Get-FileHash $sentinel).Hash) { throw 'Offline previous app snapshot differs.' }
+        Write-Host 'Offline pre-upgrade snapshot verified; existing installation and data retained.'
     } finally {
         Remove-Item -LiteralPath $sentinel,$dataSentinel -ErrorAction SilentlyContinue
     }

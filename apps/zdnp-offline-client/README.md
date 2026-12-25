@@ -66,3 +66,17 @@ files can be decrypted and uploaded; old visit flags are recognized and other
 legacy files require an explicit item/other choice at import. The original
 encrypted file, passphrase and offline ID are preserved. Existing program IDs
 and local archive directories remain unchanged.
+
+### 0.3.3 Windows
+
+Close/minimize to the tray, open or exit from its menu, and optionally disable
+start with Windows. Connect using the upload tab's account credentials to receive
+generic notifications while online. A valid saved session is DPAPI-encrypted for
+the current Windows user; passwords are never saved. Expired sessions require
+sign-in again. Offline entry and daily 17:30 backup do not require Internet.
+
+Exit the background client before installing a new version. Setup verifies a
+backup of the previous application and managed offline data under
+`%LOCALAPPDATA%\ZDNP\UpgradeBackups\Offline`. Original user-selected disks/USB
+files and permanent managed records are not deleted. Verified snapshots remain
+after uninstall; separate daily snapshot retention is unchanged.

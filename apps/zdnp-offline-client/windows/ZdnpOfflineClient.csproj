@@ -33,6 +33,7 @@
   <ItemGroup>
     <Compile Include="Program.cs" />
     <Compile Include="BackupStore.cs" />
+    <Compile Include="BackgroundState.cs" />
     <Compile Include="MainForm.cs" />
     <None Include="App.config" />
   </ItemGroup>

@@ -7,11 +7,18 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Web.Script.Serialization;
 using System.Windows.Forms;
+using System.Threading;
+using System.Runtime.InteropServices;
 
 namespace ZdnpOfflineClient
 {
     internal static class Program
     {
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        private static extern IntPtr FindWindow(string className, string windowName);
+        [DllImport("user32.dll")]
+        private static extern bool PostMessage(IntPtr hwnd, uint message, IntPtr w, IntPtr l);
+
         [STAThread]
         private static void Main(string[] args)
         {
@@ -41,7 +48,18 @@ namespace ZdnpOfflineClient
             ServicePointManager.Expect100Continue = false;
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
-            Application.Run(new MainForm());
+            bool first;
+            using (var mutex = new Mutex(false, @"Local\ZDNPOfflineUI", out first))
+            {
+                if (!first)
+                {
+                    IntPtr window = FindWindow(null, MainForm.WindowTitle);
+                    if (window != IntPtr.Zero) PostMessage(window, 0x8000 + 49, IntPtr.Zero, IntPtr.Zero);
+                    return;
+                }
+                Application.Run(new MainForm(Array.IndexOf(args, "--background") >= 0,
+                    Array.IndexOf(args, "--ci-smoke-background") >= 0));
+            }
         }
     }
 
@@ -177,6 +195,8 @@ namespace ZdnpOfflineClient
         public string[] Cookies;
     }
 
+    internal sealed class SessionExpiredException : Exception {}
+
     internal sealed class PortalApi
     {
         private static readonly JavaScriptSerializer Json = new JavaScriptSerializer { MaxJsonLength = 262144 };
@@ -208,6 +228,19 @@ namespace ZdnpOfflineClient
         {
             return Json.Deserialize<Dictionary<string, object>>(Send("/api/me", "GET", null, true).Body);
         }
+        public void RestoreSession(string token)
+        {
+            if (!System.Text.RegularExpressions.Regex.IsMatch(token ?? "", "^[a-f0-9]{64}$")) throw new InvalidDataException("Invalid session");
+            SessionId = token;
+        }
+
+        public Dictionary<string, object> Notifications(long? after)
+        {
+            return Json.Deserialize<Dictionary<string, object>>(Send("/api/notifications" +
+                (after.HasValue ? "?after=" + after.Value.ToString(System.Globalization.CultureInfo.InvariantCulture) : ""),
+                "GET", null, true).Body);
+        }
+
 
         public Dictionary<string, object> Submit(Dictionary<string, object> record)
         {
@@ -245,6 +278,10 @@ namespace ZdnpOfflineClient
                 var response = error.Response as HttpWebResponse;
                 if (response != null)
                 {
+                    if (response.StatusCode == HttpStatusCode.Unauthorized && authenticated) {
+                        response.Dispose();
+                        throw new SessionExpiredException();
+                    }
                     using (response)
                     using (var reader = new StreamReader(response.GetResponseStream(), Encoding.UTF8))
                     {

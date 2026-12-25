@@ -1,7 +1,9 @@
+#define AppExe "ZdnpOfflineClient.exe"
+#define ZDNPOffline
 [Setup]
 AppId={{18C1C5B0-F161-4F2E-98A9-4BA735C4C8AB}
 AppName=ZDNP Offline
-AppVersion=0.3.2
+AppVersion=0.3.3
 AppPublisher=I-WORKS North Macedonia
 DefaultDirName={localappdata}\Programs\ZDNP Offline
 DefaultGroupName=ZDNP Offline
@@ -11,6 +13,9 @@ OutputBaseFilename=ZDNP-Offline-Setup
 Compression=lzma2
 SolidCompression=yes
 UninstallDisplayIcon={app}\ZdnpOfflineClient.exe
+AppMutex=Local\ZDNPOfflineUI
+CloseApplications=yes
+RestartApplications=no
 [Files]
 Source: "bin\Release\ZdnpOfflineClient.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "bin\Release\ZdnpOfflineClient.exe.config"; DestDir: "{app}"; Flags: ignoreversion
@@ -22,6 +27,7 @@ Filename: "{app}\ZdnpOfflineClient.exe"; Description: "Open ZDNP Offline"; Flags
 [UninstallRun]
 Filename: "{app}\ZdnpOfflineClient.exe"; Parameters: "--remove-task"; Flags: runhidden waituntilterminated; RunOnceId: "RemoveZDNPBackupTask"
 [Code]
+#include "..\..\windows-upgrade-backup.iss"
 function InitializeSetup(): Boolean;
 var
   Release: Cardinal;

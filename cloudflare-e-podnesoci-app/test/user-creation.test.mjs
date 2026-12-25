@@ -235,6 +235,15 @@ test("source users submit structured requests and director sees every field", as
   assert.equal(duplicateOffline.status, 200);
   assert.equal((await duplicateOffline.json()).duplicate, true);
 
+  const initialNotifications = await (await send(store,"/api/notifications",{cookie:directorCookie})).json();
+  assert.deepEqual(initialNotifications.events,[]);
+  assert.ok(initialNotifications.cursor > 0);
+  const notices = async (cookie, after=0) => (await (await send(store,"/api/notifications?after="+after,{cookie})).json());
+  assert.deepEqual((await notices(directorCookie)).events.map(e=>e.kind),["new_request"],"duplicate import emits only one notification");
+  assert.deepEqual((await notices(staffCookie)).events,[]);
+  assert.deepEqual((await notices(gateCookie)).events,[]);
+  assert.equal((await send(store,"/api/notifications")).status,401);
+  assert.equal((await send(store,"/api/notifications?after=-1",{cookie:directorCookie})).status,400);
   const rejectedSubmit = await send(store, "/api/requests", {
     method: "POST",
     cookie: staffCookie,
@@ -314,6 +323,13 @@ test("source users submit structured requests and director sees every field", as
   });
   assert.equal(rejected.status, 200, await rejected.text());
 
+  assert.deepEqual((await notices(directorCookie,initialNotifications.cursor)).events.map(e=>e.kind),["new_request","new_request"]);
+  const decisionNotices = await notices(staffCookie);
+  assert.deepEqual(decisionNotices.events.map(e=>e.kind),["approved","rejected"]);
+  assert.deepEqual((await notices(staffCookie,decisionNotices.cursor)).events,[]);
+  assert.deepEqual((await notices(peerCookie)).events,[]);
+  assert.deepEqual((await notices(gateCookie)).events,[]);
+  assert.ok(decisionNotices.events.every(e=>Object.keys(e).sort().join(",")==="createdAt,id,kind"));
   const statusResponse = await send(store, "/api/requests", { cookie: peerCookie });
   const sectorStatusRows = (await statusResponse.json()).requests;
   assert.equal(sectorStatusRows.find((request) => request.id === submittedBody.id)?.status, "approved");
@@ -353,6 +369,8 @@ test("source users submit structured requests and director sees every field", as
     body: { recipients: ["main_gate"] },
   });
   assert.equal(forwarded.status, 200, await forwarded.text());
+  assert.deepEqual((await notices(gateCookie)).events.map(e=>e.kind),["forwarded"]);
+  assert.deepEqual((await notices(visitationCookie)).events,[]);
   for (const [role, cookie] of [["main_gate", gateCookie], ["visitation", visitationCookie]]) {
     const afterForward = await send(store, "/api/requests?q=test%20applicant", { cookie });
     assert.equal((await afterForward.json()).requests.length, 1,
@@ -765,6 +783,11 @@ test("all signed-in users can create direct chats and join, leave, and delete gr
     method: "POST", cookie: alice.cookie, body: { body: "Пробна порака во група" },
   });
   assert.equal(posted.status, 201, await posted.text());
+  const bobNotices = await (await send(store,"/api/notifications?after=0",{cookie:bob.cookie})).json();
+  assert.deepEqual(bobNotices.events.map(e=>e.kind),["chat"]);
+  for (const user of [alice,dave]) assert.deepEqual((await (await send(store,"/api/notifications?after=0",{cookie:user.cookie})).json()).events,[]);
+  assert.ok(!JSON.stringify(bobNotices).includes("Пробна порака"));
+  assert.deepEqual((await (await send(store,"/api/notifications?after="+bobNotices.cursor,{cookie:bob.cookie})).json()).events,[]);
 
   const forbidden = await send(store, "/api/chat/conversations/" + group.id + "/messages", {
     cookie: dave.cookie,
@@ -1139,4 +1162,23 @@ test("legacy migration preserves archived requests and gate confirmation times w
   new EPodnesociStore(old.ctx,old.env);
   assert.equal(migrated.sql.exec("SELECT COUNT(*) AS total FROM requests").toArray()[0].total,2);
   assert.equal(migrated.sql.exec("SELECT realized_at FROM request_realizations WHERE request_id='old-visit'").toArray()[0].realized_at,confirmed);
+});
+
+test("notification cursor pages without duplicates and excludes expired events", async () => {
+  const store=makeStore(), cookie=await loginAsNgad(store);
+  const now=new Date().toISOString(), old=new Date(Date.now()-31*86400000).toISOString();
+  store.notifyEvent({id:"other"},"role","admin","new_request",old);
+  for(let i=0;i<205;i++) store.notifyEvent({id:"other"},"role","admin","new_request",now);
+  store.notifyEvent({id:"other"},"role","main_gate","forwarded",now);
+  let cursor=0, seen=[];
+  for(let i=0;i<3;i++){
+    const page=await (await send(store,"/api/notifications?after="+cursor,{cookie})).json();
+    seen.push(...page.events.map(e=>e.id)); cursor=page.cursor;
+    assert.equal(page.hasMore,i<2);
+  }
+  assert.equal(seen.length,205);
+  assert.equal(new Set(seen).size,205);
+  assert.equal((await (await send(store,"/api/notifications?after="+cursor,{cookie})).json()).events.length,0);
+  await store.alarm();
+  assert.equal(store.sql.exec("SELECT COUNT(*) AS count FROM notification_events WHERE created_at=?",old).toArray()[0].count,0);
 });

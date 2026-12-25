@@ -193,6 +193,13 @@ export class EPodnesociStore {
         id INTEGER PRIMARY KEY AUTOINCREMENT, actor_id TEXT NOT NULL,
         action TEXT NOT NULL, target_id TEXT, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
       );
+      CREATE TABLE IF NOT EXISTS notification_events (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, actor_id TEXT NOT NULL,
+        audience_type TEXT NOT NULL, audience_id TEXT NOT NULL,
+        kind TEXT NOT NULL, created_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS notification_audience ON notification_events(audience_type,audience_id,id);
+      CREATE INDEX IF NOT EXISTS notification_age ON notification_events(created_at);
       CREATE TABLE IF NOT EXISTS system_settings (
         setting_key TEXT PRIMARY KEY, setting_value TEXT NOT NULL,
         updated_by TEXT NOT NULL, updated_at TEXT NOT NULL
@@ -287,7 +294,7 @@ export class EPodnesociStore {
         return json({ ok: true });
       }
       await this.ensureRetentionAlarm();
-      if (path === "/api/health" && method === "GET") return json({ ok: true, service: "zdnp-e-podnesoci-app-api", storage: "durable-object-sqlite", requestRetention: "permanent", requestRouting: "purpose-v1", serverTime: new Date().toISOString(), serverDate: currentSkopjeDate() });
+      if (path === "/api/health" && method === "GET") return json({ ok: true, service: "zdnp-e-podnesoci-app-api", storage: "durable-object-sqlite", requestRetention: "permanent", requestRouting: "purpose-v1", notifications: "cursor-v1", serverTime: new Date().toISOString(), serverDate: currentSkopjeDate() });
 
       if (path === "/api/login" && method === "POST") return await this.login(request);
       if (path === "/api/logout" && method === "POST") {
@@ -300,9 +307,10 @@ export class EPodnesociStore {
       if (!actor) return json({ error: "unauthorized" }, 401);
       // Restrict observer roles at the API boundary, including live connections.
       if (READ_ONLY_ROLES.has(actor.role) && !(
-        (method === "GET" && ["/api/me", "/api/profile", "/api/requests"].includes(path)) ||
+        (method === "GET" && ["/api/me", "/api/profile", "/api/requests", "/api/notifications"].includes(path)) ||
         (method === "POST" && path === "/api/change-password")
       )) return json({ error: "forbidden" }, 403);
+      if (path === "/api/notifications" && method === "GET") return this.listNotifications(actor, url);
       if (path === "/api/visits/live" && method === "GET") return this.connectVisits(request, actor);
       if (path === "/api/chat/live" && method === "GET") return this.connectChat(request, actor);
       if (method !== "GET" && method !== "HEAD") {
@@ -692,6 +700,7 @@ export class EPodnesociStore {
       if (message.attachment_id) await this.ctx.storage.delete(this.chatAttachmentKey(message.conversation_id, message.attachment_id));
     }
     this.sql.exec("DELETE FROM chat_messages WHERE created_at < ?", cutoff);
+    this.sql.exec("DELETE FROM notification_events WHERE created_at < ?", cutoff);
     // Only remove empty stale direct conversations; group membership persists.
     const staleDirects = this.sql.exec(
       "SELECT id FROM chat_conversations c WHERE type='direct' AND updated_at < ? AND NOT EXISTS (SELECT 1 FROM chat_messages m WHERE m.conversation_id=c.id)", cutoff,
@@ -912,9 +921,12 @@ export class EPodnesociStore {
     const key = this.chatAttachmentKey(conversationId, attachmentId);
     await this.ctx.storage.put(key, new Uint8Array(await file.arrayBuffer()));
     try {
-      this.sql.exec("INSERT INTO chat_messages(id,conversation_id,sender_id,body,created_at,attachment_id,attachment_name,attachment_type,attachment_size) VALUES(?,?,?,?,?,?,?,?,?)",
-        crypto.randomUUID(), conversationId, actor.id, caption, now, attachmentId, fileName, fileType, file.size);
-      this.sql.exec("UPDATE chat_conversations SET updated_at=? WHERE id=?", now, conversationId);
+      this.ctx.storage.transactionSync(() => {
+        this.sql.exec("INSERT INTO chat_messages(id,conversation_id,sender_id,body,created_at,attachment_id,attachment_name,attachment_type,attachment_size) VALUES(?,?,?,?,?,?,?,?,?)",
+          crypto.randomUUID(), conversationId, actor.id, caption, now, attachmentId, fileName, fileType, file.size);
+        this.sql.exec("UPDATE chat_conversations SET updated_at=? WHERE id=?", now, conversationId);
+        this.notifyEvent(actor, "conversation", conversationId, "chat", now);
+      });
     } catch (error) {
       await this.ctx.storage.delete(key);
       throw error;
@@ -978,8 +990,11 @@ export class EPodnesociStore {
     if (!message) return json({ error: "Пораката не може да биде празна." }, 400);
     const now = new Date().toISOString();
     const id = crypto.randomUUID();
-    this.sql.exec("INSERT INTO chat_messages(id,conversation_id,sender_id,body,created_at) VALUES(?,?,?,?,?)", id, conversationId, actor.id, message, now);
-    this.sql.exec("UPDATE chat_conversations SET updated_at=? WHERE id=?", now, conversationId);
+    this.ctx.storage.transactionSync(() => {
+      this.sql.exec("INSERT INTO chat_messages(id,conversation_id,sender_id,body,created_at) VALUES(?,?,?,?,?)", id, conversationId, actor.id, message, now);
+      this.sql.exec("UPDATE chat_conversations SET updated_at=? WHERE id=?", now, conversationId);
+      this.notifyEvent(actor, "conversation", conversationId, "chat", now);
+    });
     this.broadcastChat(conversationId, { type: "message", conversationId });
     return json({ id, createdAt: now }, 201);
   }
@@ -1067,9 +1082,49 @@ export class EPodnesociStore {
     return json({ id, requestNumber, status: "pending_director" }, 201);
   }
 
+  notifyEvent(actor, audienceType, audienceId, kind, now) {
+    this.sql.exec("INSERT INTO notification_events(actor_id,audience_type,audience_id,kind,created_at) VALUES(?,?,?,?,?)",
+      actor.id, audienceType, audienceId, kind, now);
+  }
+
+  listNotifications(actor, url) {
+    const latest = Number(this.sql.exec("SELECT COALESCE(MAX(id),0) AS seq FROM notification_events").toArray()[0]?.seq || 0);
+    const raw = url.searchParams.get("after");
+    if (raw === null) return json({ cursor: latest, events: [], hasMore: false });
+    if (!/^\d{1,16}$/.test(raw) || !Number.isSafeInteger(Number(raw))) return json({ error: "Invalid notification cursor" }, 400);
+    const after = Number(raw);
+    if (after > latest) return json({ cursor: latest, events: [], hasMore: false, reset: true });
+    const cutoff = retentionCutoff(Date.now());
+    const rows = this.sql.exec(`SELECT n.id,n.kind,n.created_at AS createdAt FROM notification_events n
+      WHERE n.id>? AND n.created_at>=? AND n.actor_id<>? AND (
+        (n.audience_type='user' AND n.audience_id=?) OR
+        (n.audience_type='role' AND n.audience_id=?) OR
+        (n.audience_type='conversation' AND ?=1 AND EXISTS(
+          SELECT 1 FROM chat_members m WHERE m.conversation_id=n.audience_id AND m.user_id=? AND m.joined_at<=n.created_at
+        ))
+      ) ORDER BY n.id LIMIT 101`, after, cutoff, actor.id, actor.id, actor.role,
+      READ_ONLY_ROLES.has(actor.role) ? 0 : 1, actor.id).toArray();
+    const events = rows.slice(0,100);
+    const hasMore = rows.length > 100;
+    return json({ cursor: hasMore ? events[events.length-1].id : latest, events, hasMore });
+  }
+
   logRequestEvent(actor, id, action, now, details = null) {
     this.sql.exec("INSERT INTO audit_events(actor_id,action,target_id,created_at,actor_name,actor_role,details) VALUES(?,?,?,?,?,?,?)",
       actor.id, action, id, now, actor.display_name, actor.role, details ? JSON.stringify(details) : null);
+    const row = this.sql.exec("SELECT created_by FROM requests WHERE id=?", id).toArray()[0];
+    if (!row) return;
+    // No names, applicant identifiers, message bodies or request contents in notifications.
+    if (action === "submit-request") {
+      for (const role of ["director", "admin", ...READ_ONLY_ROLES]) this.notifyEvent(actor, "role", role, "new_request", now);
+    } else if (action === "approved" || action === "rejected") {
+      this.notifyEvent(actor, "user", row.created_by, action, now);
+    } else if (action === "forward-request") {
+      for (const role of details?.recipients || []) this.notifyEvent(actor, "role", role, "forwarded", now);
+    } else if (action.startsWith("realize-request:")) {
+      this.notifyEvent(actor, "user", row.created_by, "realized", now);
+      this.notifyEvent(actor, "role", "director", "realized", now);
+    }
   }
 
   async classifyRequest(request, actor, id) {
