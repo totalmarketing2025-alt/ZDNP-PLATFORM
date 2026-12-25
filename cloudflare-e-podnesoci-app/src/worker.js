@@ -6,9 +6,9 @@ const DAY_MS = 86400000;
 const RETENTION_DAYS = 30;
 const VISIT_CAPACITY = 16;
 const CHAT_ATTACHMENT_MAX_BYTES = 10 * 1024 * 1024;
-const ROLES = new Set(["admin", "director", "closed_unit", "open_unit", "semi_open_unit", "female_unit", "internal_clinic", "main_gate", "visitation", "prison_police", "resocialization"]);
+const ROLES = new Set(["admin", "director", "closed_unit", "open_unit", "semi_open_unit", "female_unit", "internal_clinic", "social_service", "admission_unit", "main_gate", "visitation", "prison_police", "resocialization"]);
 const READ_ONLY_ROLES = new Set(["prison_police", "resocialization"]);
-const SOURCE_ROLES = new Set(["closed_unit", "open_unit", "semi_open_unit", "female_unit", "internal_clinic"]);
+const SOURCE_ROLES = new Set(["closed_unit", "open_unit", "semi_open_unit", "female_unit", "internal_clinic", "social_service", "admission_unit"]);
 const TARGET_ROLES = new Set(["main_gate", "visitation"]);
 const ROLE_LABELS = {
   admin: "Централен администратор",
@@ -18,6 +18,8 @@ const ROLE_LABELS = {
   semi_open_unit: "Полуотворено одделение",
   female_unit: "Женско одделение",
   internal_clinic: "Интерна амбуланта",
+  social_service: "Социјална служба",
+  admission_unit: "Приемно одделение",
   main_gate: "Главна капија",
   visitation: "Посетувална",
   prison_police: "Затворска полиција",
@@ -238,7 +240,7 @@ export class EPodnesociStore {
         return json({ ok: true });
       }
       await this.ensureRetentionAlarm();
-      if (path === "/api/health" && method === "GET") return json({ ok: true, service: "zdnp-e-podnesoci-app-api", storage: "durable-object-sqlite", serverTime: new Date().toISOString(), serverDate: currentSkopjeDate() });
+      if (path === "/api/health" && method === "GET") return json({ ok: true, service: "zdnp-e-podnesoci-app-api", storage: "durable-object-sqlite", requestRetention: "permanent", serverTime: new Date().toISOString(), serverDate: currentSkopjeDate() });
 
       if (path === "/api/login" && method === "POST") return await this.login(request);
       if (path === "/api/logout" && method === "POST") {
@@ -338,11 +340,11 @@ export class EPodnesociStore {
       }
       if (path === "/api/profile" && method === "GET") {
         const profile = this.requestAnalytics(actor.id)[0];
-        return json({ profile, retentionDays: RETENTION_DAYS });
+        return json({ profile, retentionDays: null, requestRetention: "permanent" });
       }
       if (path === "/api/request-analytics" && method === "GET") {
         if (!["admin", "director"].includes(actor.role)) return json({ error: "forbidden" }, 403);
-        return json({ users: this.requestAnalytics(), retentionDays: RETENTION_DAYS });
+        return json({ users: this.requestAnalytics(), retentionDays: null, requestRetention: "permanent" });
       }
       if (path === "/api/requests" && method === "GET") return this.listRequests(actor, url);
       if (path === "/api/requests" && method === "POST") return await this.createRequest(request, actor);
@@ -612,11 +614,10 @@ export class EPodnesociStore {
     // Never perform destructive retention if the recovery checkpoint failed.
     await this.recordDailyBackup(now);
     const cutoff = retentionCutoff(now);
-    // Preserve unresolved or approved-but-not-yet-forwarded requests, user
-    // accounts, settings and audit records. Finished operational requests expire.
+    // The request archive, including rejected/forwarded/realized requests and
+    // their confirmation history, has no automatic expiry. Chat, visits and
+    // recovery checkpoints alone retain their separate 30-day policy.
     this.sql.exec("INSERT OR IGNORE INTO offline_import_receipts(offline_id) SELECT offline_id FROM requests WHERE offline_id IS NOT NULL");
-    this.sql.exec("DELETE FROM requests WHERE (status IN ('rejected','forwarded') OR realized_at IS NOT NULL) AND updated_at < ?", cutoff);
-    this.sql.exec("DELETE FROM request_realizations WHERE NOT EXISTS (SELECT 1 FROM requests WHERE id=request_id)");
     const dateCutoff = offsetDay(currentSkopjeDate(new Date(now)), -RETENTION_DAYS);
     this.sql.exec("DELETE FROM visit_bookings WHERE visit_date < ?", dateCutoff);
     this.sql.exec("DELETE FROM visits WHERE visit_date < ?", dateCutoff);
@@ -936,7 +937,7 @@ export class EPodnesociStore {
   }
 
   async createRequest(request, actor) {
-    if (!SOURCE_ROLES.has(actor.role)) return json({ error: "Само затвореното, отвореното и полуотвореното одделение може да испраќа барања до директорот." }, 403);
+    if (!SOURCE_ROLES.has(actor.role)) return json({ error: "Само овластени корисници од одделенијата и службите можат да испраќаат барања до директорот." }, 403);
     const body = await readJson(request);
     const requestType = body?.requestType;
     const otherRequestType = cleanText(body?.otherRequestType, 120);

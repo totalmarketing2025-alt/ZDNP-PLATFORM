@@ -161,7 +161,7 @@ class _OfflineImportPageState extends State<OfflineImportPage> {
     setState(() { busy = true; sent = 0; duplicate = 0; failed = 0; message = 'Се испраќаат поднесоците…'; });
     try {
       final me = await widget.api.me();
-      if (!['closed_unit','open_unit','semi_open_unit','female_unit','internal_clinic'].contains(me['role']) ||
+      if (!['closed_unit','open_unit','semi_open_unit','female_unit','internal_clinic','social_service','admission_unit'].contains(me['role']) ||
           me['mustChangePassword'] == true) {
         throw const ApiException('Потребна е овластена сметка со променета почетна лозинка.');
       }
@@ -220,7 +220,7 @@ class _OfflineImportPageState extends State<OfflineImportPage> {
           icon: const Icon(Icons.upload_file), label: const Text('Увези избрани поднесоци')),
         const Divider(height: 32),
         Row(children: [
-          const Expanded(child: Text('Историја на увоз (последни 30 дена)', style: TextStyle(fontWeight: FontWeight.bold))),
+          const Expanded(child: Text('Историја на увоз (сите поднесоци)', style: TextStyle(fontWeight: FontWeight.bold))),
           IconButton(onPressed: busy ? null : refreshHistory, tooltip: 'Освежи историја', icon: const Icon(Icons.refresh)),
         ]),
         if (historyError != null) Text(historyError!),

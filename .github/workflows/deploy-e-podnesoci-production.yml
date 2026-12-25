@@ -55,7 +55,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          curl --fail --silent --show-error --retry 4 --retry-all-errors --connect-timeout 15 --max-time 30 "$PRODUCTION_API_URL/api/health" | node -e 'let s="";process.stdin.on("data",d=>s+=d);process.stdin.on("end",()=>{const j=JSON.parse(s);if(j.ok!==true||j.service!=="zdnp-e-podnesoci-app-api"||j.storage!=="durable-object-sqlite")process.exit(1);console.log(JSON.stringify(j))})'
+          curl --fail --silent --show-error --retry 4 --retry-all-errors --connect-timeout 15 --max-time 30 "$PRODUCTION_API_URL/api/health" | node -e 'let s="";process.stdin.on("data",d=>s+=d);process.stdin.on("end",()=>{const j=JSON.parse(s);if(j.ok!==true||j.service!=="zdnp-e-podnesoci-app-api"||j.storage!=="durable-object-sqlite"||j.requestRetention!=="permanent")process.exit(1);console.log(JSON.stringify(j))})'
           # The backup and user data must never be exposed without authentication.
           for endpoint in /api/system/backup /api/visits /api/chat/conversations /api/profile /api/request-analytics /api/requests; do
             status="$(curl --silent --show-error --connect-timeout 15 --max-time 30 -o /dev/null -w '%{http_code}' "$PRODUCTION_API_URL$endpoint")"

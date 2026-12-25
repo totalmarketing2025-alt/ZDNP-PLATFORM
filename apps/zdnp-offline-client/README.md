@@ -6,7 +6,7 @@ A separate client for preparing **Molba** and **Baranje** records without a netw
 - Windows client: .NET Framework 4.8 WinForms, so the Windows executable does not depend on Flutter's Windows engine and can run on Windows 7 SP1 with .NET Framework 4.8 installed.
 - The Windows 7 operating system itself is out of support; use this only on an isolated/trusted network and plan to move to a supported Windows release.
 - Online uploads use the separate e-PODNESOCI Worker API and its SQLite-backed Durable Object store. The public website's D1 database is not used.
-- The server accepts upload requests only from `closed_unit`, `open_unit`, `semi_open_unit`, `female_unit`, and `internal_clinic` accounts. Other roles are rejected by the API.
+- The server accepts upload requests only from `closed_unit`, `open_unit`, `semi_open_unit`, `female_unit`, `internal_clinic`, `social_service`, and `admission_unit` accounts. Other roles are rejected by the API.
 
 ## Offline file format
 
@@ -37,7 +37,7 @@ New offline requests use the same sector and wing choices as the main e-PODNESOC
 ## Windows operational upgrade (0.2.0)
 The offline app has no chat or shared visit calendar; those are in the main authenticated Online app. The Windows offline client now uses the standard file chooser for local disks, USB and folders. It retains encrypted copies of newly saved or successfully decrypted/validated selected files in the current Windows user's local application data, without scanning disks or changing original files.
 
-- Managed encrypted copies: `%LOCALAPPDATA%\ZDNP\Offline\records` (30-day retention).
+- Managed encrypted copies: `%LOCALAPPDATA%\ZDNP\Offline\records` (permanent retention from 0.3.1).
 - Daily dated encrypted snapshot folders: `%LOCALAPPDATA%\ZDNP\Offline\backups` (30-day snapshot retention; originals are unaffected). Backup copies remain encrypted with their original passphrase; keep that passphrase separately. The backup is on the same machine, so copy encrypted backup folders to an approved separate drive for hardware-loss protection.
 - A per-user Windows scheduled task runs daily at 17:30 local PC time, even when the app is closed if the user is signed in. A missed task catches up at the next app launch; the daily folder includes the actual completion time. Ensure the PC time zone is Europe/Skopje. When task registration fails, the UI warns and runs backup while the app is open.
 - The status auto-refreshes every 5 seconds and has a manual refresh button. Uninstall removes the scheduled task, not encrypted data.
@@ -53,3 +53,7 @@ The offline app remains a form/export tool; online profiles, analytics and
 realization confirmations require the online e-PODNESOCI client and Worker.
 The portable variant is upgraded by replacing the program files after closing
 the app, not the encrypted records. Take a backup before updating.
+
+## 0.3.1 permanent local archive
+
+Encrypted managed records are no longer deleted automatically. Existing dated backup folders are checked for missing managed records before the 30-day snapshot rotation; original files are never modified. Keep the original passphrases. Both new source roles are accepted by the upload client.

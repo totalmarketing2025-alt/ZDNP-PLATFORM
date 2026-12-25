@@ -10,7 +10,7 @@ import 'package:flutter/material.dart';
 
 const apiBase = String.fromEnvironment('ZDNP_API_BASE_URL',
   defaultValue: 'https://zdnp-e-podnesoci-app-api.totalmarketing2025.workers.dev');
-const sourceRoles = {'closed_unit', 'open_unit', 'semi_open_unit', 'female_unit', 'internal_clinic'};
+const sourceRoles = {'closed_unit', 'open_unit', 'semi_open_unit', 'female_unit', 'internal_clinic', 'social_service', 'admission_unit'};
 
 const institutionSectors = <String, List<String>>{
   'Зграда (затворено)': ['1','2','3','4','5','6','7','8','9','Хашко крило','Изолација','Самици','Амбуланта / старечко','ДН-посети'],
@@ -226,7 +226,7 @@ class _UploadPageState extends State<UploadPage> {
     try {
       await api.login(auth.$1, auth.$2);
       final me = await api.me();
-      if (!sourceRoles.contains(me['role'])) throw const ApiError('Потребна е овластена сметка од одделение или интерна амбуланта.');
+      if (!sourceRoles.contains(me['role'])) throw const ApiError('Потребна е овластена сметка од одделение или служба.');
       if (me['mustChangePassword'] == true) throw const ApiError('Прво смени ја почетната лозинка во главната апликација, па обиди се повторно.');
       for (final file in selection) {
         try {

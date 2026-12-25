@@ -376,8 +376,8 @@ namespace ZdnpOfflineClient
                 await Task.Run(() => api.Login(loginName, loginPassword));
                 var me = await Task.Run(() => api.Me());
                 string role = Convert.ToString(me.ContainsKey("role") ? me["role"] : "");
-                if (!new[] { "closed_unit", "open_unit", "semi_open_unit", "female_unit", "internal_clinic" }.Contains(role))
-                    throw new InvalidOperationException("Само корисници од затворено, отворено, полуотворено, женско одделение и интерна амбуланта можат да испраќаат.");
+                if (!new[] { "closed_unit", "open_unit", "semi_open_unit", "female_unit", "internal_clinic", "social_service", "admission_unit" }.Contains(role))
+                    throw new InvalidOperationException("Само овластени корисници од одделенијата и службите можат да испраќаат.");
                 if (me.ContainsKey("mustChangePassword") && Convert.ToBoolean(me["mustChangePassword"]))
                     throw new InvalidOperationException("Прво смени ја почетната лозинка во главната апликација, потоа обиди се повторно.");
 

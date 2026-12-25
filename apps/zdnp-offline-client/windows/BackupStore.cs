@@ -17,7 +17,7 @@ namespace ZdnpOfflineClient
         internal static string Backups { get { return Path.Combine(Root, "backups"); } }
         private static readonly string UserSid = WindowsIdentity.GetCurrent().User.Value;
         private static string TaskName { get { return "ZDNP Offline Backup " + UserSid; } }
-        private const int RetentionDays = 30;
+        private const int SnapshotRetentionDays = 30;
 
         private static T Locked<T>(Func<T> work)
         {
@@ -69,11 +69,25 @@ namespace ZdnpOfflineClient
         {
                 Directory.CreateDirectory(records);
                 Directory.CreateDirectory(backups);
-                DateTime cutoff = now.ToUniversalTime().AddDays(-RetentionDays);
-                // Delete only our managed encrypted copies after 30 days.
-                foreach (string file in Directory.GetFiles(records, "*.zdnp"))
-                    if (System.Text.RegularExpressions.Regex.IsMatch(Path.GetFileNameWithoutExtension(file), "^[a-f0-9]{32}$")
-                        && File.GetLastWriteTimeUtc(file) < cutoff) File.Delete(file);
+                // Preserve every encrypted record indefinitely. Recover managed
+                // copies still available in legacy dated snapshots before pruning.
+                var datedSnapshots = System.Linq.Enumerable.OrderByDescending(Directory.GetDirectories(backups), folder => folder);
+                foreach (string folder in datedSnapshots)
+                {
+                    DateTime snapshotDay;
+                    if (!DateTime.TryParseExact(Path.GetFileName(folder), "yyyy-MM-dd",
+                        CultureInfo.InvariantCulture, DateTimeStyles.None, out snapshotDay)) continue;
+                    foreach (string file in Directory.GetFiles(folder, "*.zdnp"))
+                    {
+                        string name = Path.GetFileName(file);
+                        if (!System.Text.RegularExpressions.Regex.IsMatch(Path.GetFileNameWithoutExtension(name), "^[a-f0-9]{32}$")) continue;
+                        string target = Path.Combine(records, name);
+                        if (File.Exists(target)) continue;
+                        string tempCopy = target + "." + Guid.NewGuid().ToString("N") + ".tmp";
+                        try { File.Copy(file, tempCopy); File.Move(tempCopy, target); }
+                        finally { if (File.Exists(tempCopy)) File.Delete(tempCopy); }
+                    }
+                }
 
                 string day = DueDay(now).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
                 string destination = Path.Combine(backups, day);
@@ -99,7 +113,7 @@ namespace ZdnpOfflineClient
                     DateTime date;
                     if (DateTime.TryParseExact(Path.GetFileName(folder), "yyyy-MM-dd",
                         CultureInfo.InvariantCulture, DateTimeStyles.None, out date)
-                        && date.Date < now.Date.AddDays(-RetentionDays))
+                        && date.Date < now.Date.AddDays(-SnapshotRetentionDays))
                         Directory.Delete(folder, true);
                 }
                 int count = Directory.GetFiles(records, "*.zdnp").Length;
@@ -127,9 +141,14 @@ namespace ZdnpOfflineClient
                 File.SetLastWriteTimeUtc(expired, now.ToUniversalTime().AddDays(-31));
                 string oldBackup = Path.Combine(backups, "2026-10-01");
                 Directory.CreateDirectory(oldBackup);
+                string recoveredName = "11111111111111111111111111111111.zdnp";
+                File.WriteAllBytes(Path.Combine(oldBackup, recoveredName), payload);
                 RunDueCore(records, backups, now);
                 string saved = Path.Combine(backups, "2026-12-24", Path.GetFileName(fresh));
-                if (!File.Exists(saved) || File.Exists(expired) || Directory.Exists(oldBackup)
+                if (!File.Exists(saved) || !File.Exists(expired) || Directory.Exists(oldBackup)
+                    || !File.Exists(Path.Combine(records, recoveredName))
+                    || !File.Exists(Path.Combine(backups, "2026-12-24", Path.GetFileName(expired)))
+                    || !File.Exists(Path.Combine(backups, "2026-12-24", recoveredName))
                     || !System.Linq.Enumerable.SequenceEqual(File.ReadAllBytes(saved), payload))
                     throw new InvalidOperationException("Backup retention or copy check failed");
                 RunDueCore(records, backups, now.AddMinutes(1));
