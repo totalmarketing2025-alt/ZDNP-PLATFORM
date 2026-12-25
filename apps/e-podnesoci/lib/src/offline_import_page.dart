@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:file_picker/file_picker.dart' as file_picker;
 import 'api.dart';
 import 'offline_envelope.dart';
+import 'request_purpose.dart';
 
 class OfflineImportPage extends StatefulWidget {
   const OfflineImportPage({super.key, required this.api, required this.locations});
@@ -122,6 +123,11 @@ class _OfflineImportPageState extends State<OfflineImportPage> {
           final record = await Envelope.decrypt(bytes, pass);
           validateOfflineRecord(record);
           if (!mounted) return;
+          if (!await completeLegacyPurpose(context, record)) {
+            next.add(_ImportItem(file.name, status: 'Прескокнато: намената не е потврдена', selected: false));
+            continue;
+          }
+          if (!mounted) return;
           if (!validLocation(record) && !await chooseLocation(record)) {
             next.add(_ImportItem(file.name, status: 'Прескокнато: локацијата не е избрана', selected: false));
             continue;
@@ -190,6 +196,8 @@ class _OfflineImportPageState extends State<OfflineImportPage> {
     "${r['applicantSector']} / ${r['applicantWing']}",
     "Изработен: ${r['offlineCreatedAt']}",
     "Право: ${answer(r['rightToRequest'])} · Санкција: ${answer(r['reportOrSanction'])} · Забрана: ${answer(r['activeBan'])}",
+    "Намена: ${purposeLabels[r['purpose']] ?? 'Некласифицирано'}",
+    if (r['purpose'] == 'item_entry') "Предмет: ${r['itemName']} · Количина: ${r['itemQuantity']}",
     "Еднократна посета: ${r['oneTimeVisit'] == true ? 'Да' : 'Не'}",
     if (r['oneTimeVisit'] == true) "Последна посета: ${r['noPreviousOneTimeVisit'] == true ? 'Нема претходна' : r['lastOneTimeVisit']}",
     "${r['body']}",

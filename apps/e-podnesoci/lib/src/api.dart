@@ -125,6 +125,9 @@ class PortalApi {
 
   Future<void> submitRequest({
     required String requestType,
+    required String purpose,
+    required String itemName,
+    required int? itemQuantity,
     required String otherRequestType,
     required String applicantName,
     required String applicantId,
@@ -140,6 +143,9 @@ class PortalApi {
   }) async {
     await post('/api/requests', {
       'requestType': requestType,
+      'purpose': purpose,
+      'itemName': itemName,
+      'itemQuantity': itemQuantity,
       'otherRequestType': otherRequestType,
       'applicantName': applicantName,
       'applicantId': applicantId,
@@ -167,6 +173,10 @@ class PortalApi {
       'decision': decision,
       'note': note,
     });
+  }
+
+  Future<void> classifyRequest(String id, Map<String, dynamic> purpose) async {
+    await post('/api/requests/$id/classification', purpose);
   }
 
   Future<void> forwardRequest({

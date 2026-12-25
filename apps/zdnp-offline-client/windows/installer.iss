@@ -1,7 +1,7 @@
 [Setup]
 AppId={{18C1C5B0-F161-4F2E-98A9-4BA735C4C8AB}
 AppName=ZDNP Offline
-AppVersion=0.3.1
+AppVersion=0.3.2
 AppPublisher=I-WORKS North Macedonia
 DefaultDirName={localappdata}\Programs\ZDNP Offline
 DefaultGroupName=ZDNP Offline

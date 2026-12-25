@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zdnp_e_podnesoci/src/offline_envelope.dart';
+import 'package:zdnp_e_podnesoci/src/request_purpose.dart';
 
 void main() {
   final record = <String,dynamic>{
@@ -45,6 +46,19 @@ void main() {
     expect(decoded['applicantId'],'00123');
     expect(decoded['offlineCreatedAt'],'2026-12-15T12:00:00.0000000Z');
     expect(decoded.containsKey('applicantSector'),false);
+  });
+  test('item-entry encrypted record preserves purpose and integer quantity', () async {
+    final item = {...record, 'purpose':'item_entry', 'itemName':'Тест предмет', 'itemQuantity':2};
+    final decoded = await Envelope.decrypt(await Envelope.encrypt(item,password),password);
+    validateOfflineRecord(decoded);
+    validatePurposeRecord(decoded);
+    expect(decoded, item);
+    for (final quantity in [null, 0, -1, 1.5, '2', 1000001]) {
+      expect(() => validatePurposeRecord({...decoded, 'itemQuantity':quantity}), throwsFormatException);
+    }
+    expect(() => validatePurposeRecord({...decoded, 'itemName':' '}), throwsFormatException);
+    expect(() => validatePurposeRecord({...decoded, 'oneTimeVisit':true}), throwsFormatException);
+    expect(() => validatePurposeRecord(record), throwsFormatException);
   });
   test('invalid structured record is rejected', () {
     expect(() => validateOfflineRecord({...record,'applicantId':'abc'}),throwsFormatException);

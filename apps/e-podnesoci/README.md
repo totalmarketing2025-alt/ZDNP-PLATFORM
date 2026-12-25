@@ -74,3 +74,22 @@ The app uses the Worker's existing `sid` session cookie. Its value is stored in 
 ## 0.3.1 permanent archive
 
 Social service and admission unit are source roles with the same submission, import, forwarding and department-scope rights as existing source units. All request statuses and realization history are retained indefinitely; chats, visits and recovery points keep the existing 30-day retention. Previously deleted server records are not restored by this change. The list displays requests in increments of 100 while all records remain searchable. Upgrade over the existing installation.
+
+## 0.3.2 purpose-based routing and permanent history
+
+All new submissions require a structured purpose: one-time visit, item entry, or
+other. Item entry requires an item name and a whole-number quantity (1–1,000,000).
+Approval stays with the director. The submitting user manually forwards approved
+requests: visits to main gate, item entry to visitation, other requests to
+either/both for read-only review. Both service roles can list all approved
+requests, but can confirm realization only after forwarding and only for their
+own purpose. Rejected/pending requests cannot be forwarded. The API enforces
+every rule, independently of the Windows client. The 5-second refresh, permanent
+archive, visit capacity and existing backup/retention policies remain unchanged.
+
+Old one-time records with the explicit checkbox migrate automatically; old
+non-visit records are marked unclassified and the director can classify active
+ones as item entry or other. Incompatible old forwarding is recorded and requires
+a new manual forward. Completed history is not rewritten. Older clients must
+upgrade for new submissions. Audit entries record actor ID, name, role, time,
+action and routing details and are displayed in the request and PDF.

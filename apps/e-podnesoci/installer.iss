@@ -1,5 +1,5 @@
 #ifndef AppVersion
-#define AppVersion "0.3.1+8"
+#define AppVersion "0.3.2+9"
 #endif
 
 #define AppName "e-ПОДНЕСОЦИ · Идризово"

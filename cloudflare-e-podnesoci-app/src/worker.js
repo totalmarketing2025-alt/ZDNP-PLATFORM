@@ -10,6 +10,33 @@ const ROLES = new Set(["admin", "director", "closed_unit", "open_unit", "semi_op
 const READ_ONLY_ROLES = new Set(["prison_police", "resocialization"]);
 const SOURCE_ROLES = new Set(["closed_unit", "open_unit", "semi_open_unit", "female_unit", "internal_clinic", "social_service", "admission_unit"]);
 const TARGET_ROLES = new Set(["main_gate", "visitation"]);
+const PURPOSE_LABELS = { one_time_visit: "Еднократна посета", item_entry: "Влез на предмет", other: "Друга намена", legacy: "Некласифициран стар поднесок" };
+const executionRole = purpose => purpose === "one_time_visit" ? "main_gate" : purpose === "item_entry" ? "visitation" : null;
+function allowedRecipients(purpose) {
+  const target = executionRole(purpose);
+  return target ? [target] : purpose === "other" ? [...TARGET_ROLES] : [];
+}
+function requestPurpose(body) {
+  const purpose = body?.purpose;
+  if (!["one_time_visit", "item_entry", "other"].includes(purpose)) return null;
+  const rawItem = body?.itemName;
+  const itemName = typeof rawItem === "string" ? rawItem.trim() : "";
+  const itemQuantity = body?.itemQuantity;
+  if (purpose === "item_entry") {
+    if (!itemName || itemName.length > 200 || !Number.isSafeInteger(itemQuantity) || itemQuantity < 1 || itemQuantity > 1000000) return null;
+    return { purpose, itemName, itemQuantity };
+  }
+  if ((rawItem !== undefined && rawItem !== null && typeof rawItem !== "string") || itemName || (itemQuantity !== null && itemQuantity !== undefined)) return null;
+  return { purpose, itemName: "", itemQuantity: null };
+}
+function requestRecipients(row) { return JSON.parse(row.recipient_roles || "[]"); }
+function canRoute(row) {
+  if (row.realized_at || !allowedRecipients(row.purpose).length) return false;
+  if (row.status === "approved") return true;
+  // Repair only historical misrouting without re-opening realized requests.
+  const target = executionRole(row.purpose);
+  return row.status === "forwarded" && target && !requestRecipients(row).includes(target);
+}
 const ROLE_LABELS = {
   admin: "Централен администратор",
   director: "Директор",
@@ -215,10 +242,30 @@ export class EPodnesociStore {
       ["offline_id", "TEXT"],
       ["offline_created_at", "TEXT"],
       ["realized_at", "TEXT"],
+      ["purpose", "TEXT NOT NULL DEFAULT 'legacy'"],
+      ["item_name", "TEXT NOT NULL DEFAULT ''"],
+      ["item_quantity", "INTEGER"],
     ];
     for (const [column, definition] of requestColumnMigrations) {
       if (!requestColumns.has(column)) this.sql.exec(`ALTER TABLE requests ADD COLUMN ${column} ${definition}`);
     }
+    if (!requestColumns.has("purpose")) {
+      // The old checkbox explicitly recorded one-time visits; never infer
+      // physical-item entry from free-form text or old recipients.
+      this.sql.exec("UPDATE requests SET purpose='one_time_visit' WHERE one_time_visit=1 AND purpose='legacy'");
+      // Previously a request sent to both services could have a valid gate
+      // confirmation but still wait for the other service. Retain that
+      // recorded time and close only a matching, forwarded visit.
+      this.sql.exec(`UPDATE requests SET realized_at=(SELECT realized_at FROM request_realizations c WHERE c.request_id=requests.id AND c.role='main_gate')
+        WHERE purpose='one_time_visit' AND status='forwarded' AND realized_at IS NULL
+          AND EXISTS(SELECT 1 FROM json_each(recipient_roles) WHERE value='main_gate')
+          AND EXISTS(SELECT 1 FROM request_realizations c WHERE c.request_id=requests.id AND c.role='main_gate')`);
+    }
+    const auditCols = new Set(this.sql.exec("PRAGMA table_info(audit_events)").toArray().map(column => column.name));
+    for (const [column, definition] of [["actor_name", "TEXT"], ["actor_role", "TEXT"], ["details", "TEXT"]]) {
+      if (!auditCols.has(column)) this.sql.exec(`ALTER TABLE audit_events ADD COLUMN ${column} ${definition}`);
+    }
+    this.sql.exec("CREATE INDEX IF NOT EXISTS audit_target ON audit_events(target_id,id)");
     this.sql.exec("CREATE UNIQUE INDEX IF NOT EXISTS requests_offline_id_unique ON requests(offline_id) WHERE offline_id IS NOT NULL");
     this.sql.exec("INSERT OR IGNORE INTO offline_import_receipts(offline_id) SELECT offline_id FROM requests WHERE offline_id IS NOT NULL");
     const chatColumns = new Set(this.sql.exec("PRAGMA table_info(chat_messages)").toArray().map((column) => column.name));
@@ -240,7 +287,7 @@ export class EPodnesociStore {
         return json({ ok: true });
       }
       await this.ensureRetentionAlarm();
-      if (path === "/api/health" && method === "GET") return json({ ok: true, service: "zdnp-e-podnesoci-app-api", storage: "durable-object-sqlite", requestRetention: "permanent", serverTime: new Date().toISOString(), serverDate: currentSkopjeDate() });
+      if (path === "/api/health" && method === "GET") return json({ ok: true, service: "zdnp-e-podnesoci-app-api", storage: "durable-object-sqlite", requestRetention: "permanent", requestRouting: "purpose-v1", serverTime: new Date().toISOString(), serverDate: currentSkopjeDate() });
 
       if (path === "/api/login" && method === "POST") return await this.login(request);
       if (path === "/api/logout" && method === "POST") {
@@ -350,6 +397,8 @@ export class EPodnesociStore {
       if (path === "/api/requests" && method === "POST") return await this.createRequest(request, actor);
       const decision = path.match(/^\/api\/requests\/([a-f0-9-]{36})\/decision$/i);
       if (decision && method === "POST") return await this.decideRequest(request, actor, decision[1]);
+      const classification = path.match(/^\/api\/requests\/([a-f0-9-]{36})\/classification$/i);
+      if (classification && method === "POST") return await this.classifyRequest(request, actor, classification[1]);
       const forward = path.match(/^\/api\/requests\/([a-f0-9-]{36})\/forward$/i);
       if (forward && method === "POST") return await this.forwardRequest(request, actor, forward[1]);
       const realization = path.match(/^\/api\/requests\/([a-f0-9-]{36})\/realize$/i);
@@ -496,7 +545,7 @@ export class EPodnesociStore {
         SUM(CASE WHEN status='rejected' THEN 1 ELSE 0 END) AS rejected,
         SUM(CASE WHEN status='pending_director' THEN 1 ELSE 0 END) AS pending,
         SUM(CASE WHEN realized_at IS NOT NULL THEN 1 ELSE 0 END) AS realized,
-        SUM(CASE WHEN status IN ('approved','forwarded') AND realized_at IS NULL THEN 1 ELSE 0 END) AS awaitingRealization
+        SUM(CASE WHEN status IN ('approved','forwarded') AND realized_at IS NULL AND purpose IN ('one_time_visit','item_entry') THEN 1 ELSE 0 END) AS awaitingRealization
         FROM requests ${userId ? "WHERE created_by=?" : ""} GROUP BY created_by`,
       ...(userId ? [userId] : []),
     ).toArray();
@@ -544,12 +593,29 @@ export class EPodnesociStore {
       if (!realizations.has(request_id)) realizations.set(request_id, []);
       realizations.get(request_id).push(item);
     }
+    const history = new Map();
+    const visibleIds = new Set(rows.map(row => row.id));
+    for (const entry of this.sql.exec("SELECT target_id,actor_id,actor_name,actor_role,action,created_at,details FROM audit_events WHERE action IN ('submit-request','approved','rejected','forward-request','classify-request','realize-request:main_gate','realize-request:visitation') ORDER BY id").toArray()) {
+      if (!visibleIds.has(entry.target_id)) continue;
+      const name = names.get(entry.actor_id);
+      const when = entry.created_at.includes("T") ? entry.created_at : entry.created_at.replace(" ", "T") + "Z";
+      const event = { actorId: entry.actor_id, actorName: entry.actor_name || name?.display_name || "Корисник",
+        role: entry.actor_role || name?.role || "", action: entry.action, at: when,
+        details: entry.details ? JSON.parse(entry.details) : null };
+      if (!history.has(entry.target_id)) history.set(entry.target_id, []);
+      history.get(entry.target_id).push(event);
+    }
     const mapped = rows.map((row) => ({
+      purpose: row.purpose,
+      purposeLabel: PURPOSE_LABELS[row.purpose] || PURPOSE_LABELS.legacy,
+      itemName: row.item_name, itemQuantity: row.item_quantity,
+      allowedRecipients: allowedRecipients(row.purpose),
+      canClassify: actor.role === "director" && row.purpose === "legacy" && !row.realized_at && ["pending_director","approved","forwarded"].includes(row.status),
+      requestHistory: history.get(row.id) || [],
       realizedAt: row.realized_at,
       realizations: realizations.get(row.id) || [],
-      canRealize: TARGET_ROLES.has(actor.role) && ["approved","forwarded"].includes(row.status) &&
-        (row.status === "approved" || JSON.parse(row.recipient_roles || "[]").includes(actor.role)) &&
-        !(realizations.get(row.id) || []).some(item => item.role === actor.role),
+      canRealize: row.status === "forwarded" && !row.realized_at && executionRole(row.purpose) === actor.role &&
+        requestRecipients(row).includes(actor.role) && !(realizations.get(row.id) || []).some(item => item.role === actor.role),
       id: row.id, requestNumber: row.request_number, title: row.title, body: row.body,
       status: row.status, directorNote: row.director_note, recipientRoles: JSON.parse(row.recipient_roles || "[]"),
       requestType: row.request_type, otherRequestType: row.other_request_type,
@@ -561,7 +627,7 @@ export class EPodnesociStore {
       createdAt: row.created_at, updatedAt: row.updated_at, decidedAt: row.decided_at,
       forwardedAt: row.forwarded_at,
       createdByName: names.get(row.created_by)?.display_name || "Корисник",
-      canForward: sectorUser && row.created_by === actor.id && !row.realized_at,
+      canForward: !!(sectorUser && row.created_by === actor.id && canRoute(row)),
       createdByRole: ROLE_LABELS[names.get(row.created_by)?.role] || "",
       createdByRoleCode: names.get(row.created_by)?.role || "",
     }));
@@ -573,7 +639,7 @@ export class EPodnesociStore {
       }
       if (!search) return true;
       const searchable = [item.requestNumber, item.applicantId, item.applicantName, item.createdByName,
-        item.applicantSector, item.applicantWing, item.createdByRole, item.title, item.body, item.directorNote].join(" ").toLocaleLowerCase();
+        item.applicantSector, item.applicantWing, item.createdByRole, item.title, item.body, item.directorNote, item.purposeLabel, item.itemName].join(" ").toLocaleLowerCase();
       return searchable.includes(search);
     });
     return json({ requests: filtered });
@@ -953,6 +1019,7 @@ export class EPodnesociStore {
     const lastOneTimeVisit = typeof body?.lastOneTimeVisit === "string" ? body.lastOneTimeVisit : "";
     const offlineId = body?.offlineId == null ? "" : cleanText(body.offlineId, 32).toLowerCase();
     const offlineCreatedAt = body?.offlineCreatedAt == null ? "" : cleanText(body.offlineCreatedAt, 40);
+    const classification = requestPurpose(body);
     const validDate = (value) => /^\d{4}-\d{2}-\d{2}$/.test(value)
       && Number.isFinite(Date.parse(value + "T00:00:00Z"))
       && new Date(value + "T00:00:00Z").toISOString().slice(0, 10) === value;
@@ -975,6 +1042,9 @@ export class EPodnesociStore {
       const alreadyUploaded = this.sql.exec("SELECT offline_id FROM offline_import_receipts WHERE offline_id=?", offlineId).toArray()[0];
       if (alreadyUploaded) return json({ duplicate: true });
     }
+    if (!classification || typeof body?.oneTimeVisit !== "boolean" || oneTimeVisit !== (classification.purpose === "one_time_visit")) {
+      return json({ error: "Избери намена на поднесокот. За влез на предмет внеси предмет и целобројна количина (1–1000000)." }, 400);
+    }
     const typeLabels = { molba: "Молба", baranje: "Барање", other: "Друго барање" };
     const title = (requestType === "other"
       ? typeLabels[requestType] + ": " + otherRequestType
@@ -982,17 +1052,52 @@ export class EPodnesociStore {
     const id = crypto.randomUUID();
     const now = new Date().toISOString();
     const requestNumber = "EP-" + now.slice(0, 4) + "-" + randomHex(4).toUpperCase();
+    this.ctx.storage.transactionSync(() => {
     this.sql.exec(
-      "INSERT INTO requests(id,request_number,created_by,title,body,status,created_at,updated_at,request_type,other_request_type,applicant_name,applicant_id,applicant_sector,applicant_wing,right_to_request,report_or_sanction,active_ban,one_time_visit,no_previous_one_time_visit,last_one_time_visit,offline_id,offline_created_at) VALUES(?,?,?,?,?,'pending_director',?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+      "INSERT INTO requests(id,request_number,created_by,title,body,status,created_at,updated_at,request_type,other_request_type,applicant_name,applicant_id,applicant_sector,applicant_wing,right_to_request,report_or_sanction,active_ban,one_time_visit,no_previous_one_time_visit,last_one_time_visit,offline_id,offline_created_at,purpose,item_name,item_quantity) VALUES(?,?,?,?,?,'pending_director',?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
       id, requestNumber, actor.id, title, message, now, now, requestType, otherRequestType,
       applicantName, applicantId, applicantSector, applicantWing, body.rightToRequest, body.reportOrSanction,
       body.activeBan, oneTimeVisit ? 1 : 0, noPreviousOneTimeVisit ? 1 : 0,
       oneTimeVisit && !noPreviousOneTimeVisit ? lastOneTimeVisit : null,
-      offlineId || null, offlineCreatedAt || null,
+      offlineId || null, offlineCreatedAt || null, classification.purpose, classification.itemName, classification.itemQuantity,
     );
     if (offlineId) this.sql.exec("INSERT OR IGNORE INTO offline_import_receipts(offline_id) VALUES(?)", offlineId);
-    this.sql.exec("INSERT INTO audit_events(actor_id,action,target_id) VALUES(?,?,?)", actor.id, "submit-request", id);
+    this.logRequestEvent(actor, id, "submit-request", now, { purpose: classification.purpose });
+    });
     return json({ id, requestNumber, status: "pending_director" }, 201);
+  }
+
+  logRequestEvent(actor, id, action, now, details = null) {
+    this.sql.exec("INSERT INTO audit_events(actor_id,action,target_id,created_at,actor_name,actor_role,details) VALUES(?,?,?,?,?,?,?)",
+      actor.id, action, id, now, actor.display_name, actor.role, details ? JSON.stringify(details) : null);
+  }
+
+  async classifyRequest(request, actor, id) {
+    if (actor.role !== "director") return json({ error: "Само директорот може да ја потврди намената." }, 403);
+    const body = await readJson(request);
+    const classification = requestPurpose(body);
+    if (!classification || classification.purpose === "one_time_visit") {
+      return json({ error: "Избери влез на предмет со количина или друга намена. Старите еднократни посети се препознаваат по постојната ознака." }, 400);
+    }
+    const row = this.sql.exec("SELECT * FROM requests WHERE id=?", id).toArray()[0];
+    if (!row || row.purpose !== "legacy" || row.realized_at || !["pending_director","approved","forwarded"].includes(row.status)) {
+      return json({ error: "Намената не може да се измени." }, 409);
+    }
+    const now = new Date().toISOString();
+    const target = executionRole(classification.purpose);
+    const previousRecipients = requestRecipients(row);
+    // Preserve previous forwarding in the audit and require a fresh manual
+    // forward if a formerly unclassified request was sent to the wrong service.
+    const reroute = !!(row.status === "forwarded" && target && !previousRecipients.includes(target));
+    const prior = !reroute && target && row.status === "forwarded"
+      ? this.sql.exec("SELECT realized_at FROM request_realizations WHERE request_id=? AND role=?", id, target).toArray()[0] : null;
+    return this.ctx.storage.transactionSync(() => {
+      this.sql.exec("UPDATE requests SET purpose=?,item_name=?,item_quantity=?,status=?,recipient_roles=?,forwarded_at=?,updated_at=?,realized_at=? WHERE id=?",
+        classification.purpose, classification.itemName, classification.itemQuantity, reroute ? "approved" : row.status,
+        reroute ? "[]" : row.recipient_roles, reroute ? null : row.forwarded_at, now, prior?.realized_at || null, id);
+      this.logRequestEvent(actor, id, "classify-request", now, { purpose: classification.purpose, previousRecipients, previousForwardedAt: row.forwarded_at, requiresNewForward: reroute, existingConfirmationAt: prior?.realized_at || null });
+      return json({ ok: true });
+    });
   }
 
   async decideRequest(request, actor, id) {
@@ -1001,11 +1106,14 @@ export class EPodnesociStore {
     if (!["approve", "reject"].includes(body?.decision)) return json({ error: "Избери одобрување или одбивање." }, 400);
     const item = this.sql.exec("SELECT * FROM requests WHERE id=?", id).toArray()[0];
     if (!item || item.status !== "pending_director") return json({ error: "Барањето веќе е обработено или не постои." }, 404);
+    if (body.decision === "approve" && item.purpose === "legacy") return json({ error: "Прво потврди ја намената на стариот поднесок." }, 409);
     const status = body.decision === "approve" ? "approved" : "rejected";
     const note = cleanText(body.note, 1000);
     const now = new Date().toISOString();
-    this.sql.exec("UPDATE requests SET status=?,director_note=?,updated_at=?,decided_at=? WHERE id=? AND status='pending_director'", status, note, now, now, id);
-    this.sql.exec("INSERT INTO audit_events(actor_id,action,target_id) VALUES(?,?,?)", actor.id, status, id);
+    this.ctx.storage.transactionSync(() => {
+      this.sql.exec("UPDATE requests SET status=?,director_note=?,updated_at=?,decided_at=? WHERE id=? AND status='pending_director'", status, note, now, now, id);
+      this.logRequestEvent(actor, id, status, now);
+    });
     return json({ ok: true, status });
   }
 
@@ -1015,30 +1123,32 @@ export class EPodnesociStore {
     const recipients = Array.isArray(body?.recipients) ? [...new Set(body.recipients)] : [];
     if (!recipients.length || recipients.some((role) => !TARGET_ROLES.has(role))) return json({ error: "Избери главна капија и/или посетувална." }, 400);
     const item = this.sql.exec("SELECT * FROM requests WHERE id=? AND created_by=?", id, actor.id).toArray()[0];
-    if (!item || item.status !== "approved" || item.realized_at) return json({ error: "Може да се препрати само одобрено, нереализирано барање." }, 409);
+    if (!item || !canRoute(item)) return json({ error: "Може да се препрати само одобрено, класифицирано, нереализирано барање." }, 409);
+    const permitted = allowedRecipients(item.purpose);
+    if (recipients.some(role => !permitted.includes(role))) return json({ error: "Службата не е надлежна за оваа намена." }, 403);
     const now = new Date().toISOString();
-    this.sql.exec("UPDATE requests SET status='forwarded',recipient_roles=?,updated_at=?,forwarded_at=? WHERE id=? AND status='approved'", JSON.stringify(recipients), now, now, id);
-    this.sql.exec("INSERT INTO audit_events(actor_id,action,target_id) VALUES(?,?,?)", actor.id, "forward-request", id);
+    this.ctx.storage.transactionSync(() => {
+      this.sql.exec("UPDATE requests SET status='forwarded',recipient_roles=?,updated_at=?,forwarded_at=? WHERE id=?", JSON.stringify(recipients), now, now, id);
+      this.logRequestEvent(actor, id, "forward-request", now, { recipients, previousRecipients: requestRecipients(item) });
+    });
     return json({ ok: true, recipients });
   }
 
   realizeRequest(actor, id) {
     if (!TARGET_ROLES.has(actor.role)) return json({ error: "forbidden" }, 403);
     const item = this.sql.exec("SELECT * FROM requests WHERE id=?", id).toArray()[0];
-    if (!item || !["approved","forwarded"].includes(item.status)) return json({ error: "Барањето не е одобрено." }, 409);
-    const recipients = JSON.parse(item.recipient_roles || "[]");
-    if (item.status === "forwarded" && !recipients.includes(actor.role)) return json({ error: "forbidden" }, 403);
+    if (!item || item.status !== "forwarded") return json({ error: "Потребно е одобрено и рачно препратено барање." }, 409);
+    if (executionRole(item.purpose) !== actor.role || !requestRecipients(item).includes(actor.role)) return json({ error: "Службата не е надлежна за реализација на овој поднесок." }, 403);
     const previous = this.sql.exec("SELECT realized_at FROM request_realizations WHERE request_id=? AND role=?", id, actor.role).toArray()[0];
     if (previous) return json({ ok: true, realizedAt: item.realized_at, confirmedAt: previous.realized_at });
+    if (item.realized_at) return json({ error: "Поднесокот е веќе реализиран." }, 409);
     const now = new Date().toISOString();
     // Commit the confirmation, derived completion timestamp and audit atomically.
     return this.ctx.storage.transactionSync(() => {
       this.sql.exec("INSERT INTO request_realizations(request_id,role,actor_id,actor_name,realized_at) VALUES(?,?,?,?,?)", id, actor.role, actor.id, actor.display_name, now);
-      const done = new Set(this.sql.exec("SELECT role FROM request_realizations WHERE request_id=?", id).toArray().map(row => row.role));
-      const complete = item.status === "approved" || recipients.every(role => done.has(role));
-      const realizedAt = item.realized_at || (complete ? now : null);
+      const realizedAt = now;
       this.sql.exec("UPDATE requests SET realized_at=?,updated_at=? WHERE id=?", realizedAt, now, id);
-      this.sql.exec("INSERT INTO audit_events(actor_id,action,target_id,created_at) VALUES(?,?,?,?)", actor.id, "realize-request:" + actor.role, id, now);
+      this.logRequestEvent(actor, id, "realize-request:" + actor.role, now);
       return json({ ok: true, realizedAt, confirmedAt: now });
     });
   }

@@ -11,6 +11,7 @@ import 'package:printing/printing.dart';
 import 'package:material_ui/material_ui.dart';
 import 'src/api.dart';
 import 'src/offline_import_page.dart';
+import 'src/request_purpose.dart';
 
 const roles = <String, String>{
   'director': 'Директор',
@@ -63,12 +64,37 @@ const requestStatsLabels = <String, String>{
   'approved': 'Одобрени', 'rejected': 'Одбиени', 'pending': 'Неразгледани',
   'realized': 'Реализирани', 'awaitingRealization': 'Чекаат реализација',
 };
+String realizationLabel(Map item) {
+  if (item['realizedAt'] != null) return 'Реализирано: ${formatLocalTimestamp(item['realizedAt'])}';
+  return switch (item['purpose']) {
+    'other' => 'Само преглед · без реализација од службите',
+    'legacy' => 'Чека потврда на намена',
+    _ => item['status'] == 'forwarded' ? 'Чека реализација' : 'Чека рачно препраќање',
+  };
+}
+String eventLabel(Object? action) => switch (action) {
+  'submit-request' => 'Поднесено',
+  'approved' => 'Одобрено',
+  'rejected' => 'Одбиено',
+  'forward-request' => 'Препратено',
+  'classify-request' => 'Потврдена намена',
+  'realize-request:main_gate' || 'realize-request:visitation' => 'Реализирано',
+  _ => 'Постапено',
+};
+String historyText(Map event) {
+  final details = event['details'];
+  final recipients = details is Map ? details['recipients'] : null;
+  final suffix = recipients is List ? ' · до: ${recipients.map((r) => roles[r] ?? r).join(', ')}' : '';
+  final classified = details is Map && details['purpose'] != null ? ' · ${purposeLabels[details['purpose']] ?? details['purpose']}' : '';
+  final rerouted = details is Map && details['requiresNewForward'] == true ? ' · потребно ново рачно препраќање (претходно: ${formatLocalTimestamp(details['previousForwardedAt'])})' : '';
+  return '${eventLabel(event['action'])} · ${event['actorName']} (${roles[event['role']] ?? event['role']}) · ${formatLocalTimestamp(event['at'])}$suffix$classified$rerouted';
+}
 String requestDay(DateTime day) => '${day.year}-${day.month.toString().padLeft(2, '0')}-${day.day.toString().padLeft(2, '0')}';
 bool matchesRequestStatus(Map item, String status) => switch (status) {
   'all' => true,
   'approved' => item['status'] == 'approved' || item['status'] == 'forwarded',
   'realized' => item['realizedAt'] != null,
-  'awaiting' => (item['status'] == 'approved' || item['status'] == 'forwarded') && item['realizedAt'] == null,
+  'awaiting' => (item['status'] == 'approved' || item['status'] == 'forwarded') && item['realizedAt'] == null && {'one_time_visit','item_entry'}.contains(item['purpose']),
   _ => item['status'] == status,
 };
 const refreshInterval = Duration(seconds: 5);
@@ -983,6 +1009,9 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
     final applicantName = TextEditingController();
     final applicantId = TextEditingController();
     final otherRequestType = TextEditingController();
+    final itemName = TextEditingController();
+    final itemQuantity = TextEditingController();
+    String? purpose;
     String? applicantSector;
     String? applicantWing;
     String? applicantLocationError;
@@ -1167,20 +1196,16 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
                         refresh(() => activeBan = value ?? 'unknown'),
                   ),
                   const SizedBox(height: 8),
-                  CheckboxListTile(
-                    contentPadding: EdgeInsets.zero,
-                    value: oneTimeVisit,
-                    title: const Text('Барањето е за еднократна посета'),
-                    controlAffinity: ListTileControlAffinity.leading,
+                  PurposeFields(purpose: purpose, itemName: itemName, quantity: itemQuantity,
                     onChanged: (value) => refresh(() {
-                      oneTimeVisit = value ?? false;
+                      purpose = value;
+                      oneTimeVisit = value == 'one_time_visit';
                       if (!oneTimeVisit) {
                         noPreviousOneTimeVisit = false;
                         lastOneTimeVisit = null;
                         visitDateError = null;
                       }
-                    }),
-                  ),
+                    })),
                   if (oneTimeVisit) ...[
                     CheckboxListTile(
                       contentPadding: EdgeInsets.zero,
@@ -1293,6 +1318,9 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
                       try {
                         await widget.api.submitRequest(
                           requestType: requestType,
+                          purpose: purpose!,
+                          itemName: purpose == 'item_entry' ? itemName.text.trim() : '',
+                          itemQuantity: purpose == 'item_entry' ? int.parse(itemQuantity.text.trim()) : null,
                           otherRequestType: otherRequestType.text.trim(),
                           applicantName: applicantName.text.trim(),
                           applicantId: applicantId.text.trim(),
@@ -1340,8 +1368,20 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
     applicantName.dispose();
     applicantId.dispose();
     otherRequestType.dispose();
+    itemName.dispose(); itemQuantity.dispose();
     notes.dispose();
     if (sent == true) await load();
+  }
+
+  Future<void> classifyLegacy(Map<String, dynamic> item) async {
+    final purpose = await chooseLegacyPurpose(context, '${item['title'] ?? ''}\n${item['body'] ?? ''}');
+    if (purpose == null || !mounted) return;
+    try {
+      await widget.api.classifyRequest(item['id'].toString(), purpose);
+      await load();
+    } on ApiException catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+    }
   }
 
   Future<void> review(Map<String, dynamic> item) async {
@@ -1367,7 +1407,7 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
               child: const Text('Назад')),
           TextButton(onPressed: () => Navigator.pop(d, 'reject'),
               child: const Text('Одбиј')),
-          FilledButton(onPressed: () => Navigator.pop(d, 'approve'),
+          FilledButton(onPressed: item['purpose'] == 'legacy' ? null : () => Navigator.pop(d, 'approve'),
               child: const Text('Одобри')),
         ],
       ),
@@ -1391,6 +1431,8 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
   }
 
   Future<void> forward(Map<String, dynamic> item) async {
+    final allowed = (item['allowedRecipients'] as List? ?? const []).map((r) => r.toString()).toSet();
+    if (allowed.isEmpty) return;
     final selected = <String>{};
     final sent = await showDialog<bool>(
       context: context,
@@ -1402,7 +1444,7 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
               MapEntry('main_gate', 'Главна капија'),
               MapEntry('visitation', 'Посетувална'),
             ])
-              CheckboxListTile(
+              if (allowed.contains(entry.key)) CheckboxListTile(
                 value: selected.contains(entry.key),
                 title: Text(entry.value),
                 onChanged: (v) => refresh(() {
@@ -2082,7 +2124,10 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
             ),
           ),
         if (item['decidedAt'] != null) field('Датум и време на одлука', formatLocalTimestamp(item['decidedAt'])),
-        if (approved) field('Реализација', item['realizedAt'] == null ? 'Чека реализација' : formatLocalTimestamp(item['realizedAt'])),
+        if (approved) field('Реализација', realizationLabel(item)),
+        field('Намена', value('purposeLabel')),
+        if (item['purpose'] == 'item_entry') field('Предмет и количина', '${value('itemName')} · ${value('itemQuantity')}'),
+        for (final event in item['requestHistory'] as List? ?? const []) field('Историја', historyText(event as Map)),
         for (final raw in item['realizations'] as List? ?? const [])
           field('Постапено · ${roles[raw['role']] ?? raw['role']}', '${raw['actorName']} · ${formatLocalTimestamp(raw['realizedAt'])}'),
         pw.SizedBox(height: 4),
@@ -2230,6 +2275,8 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
             Text('Вид на поднесок: $requestType',
                 style: const TextStyle(fontWeight: FontWeight.w600)),
           ],
+          Text('Намена: ${item['purposeLabel'] ?? 'Некласифициран стар поднесок'}', style: const TextStyle(fontWeight: FontWeight.w600)),
+          if (item['purpose'] == 'item_entry') Text('Предмет: ${item['itemName']} · Количина: ${item['itemQuantity']}'),
           if ((item['applicantName']?.toString() ?? '').isNotEmpty) ...[
             const SizedBox(height: 8),
             Text('Подносител: ${item['applicantName']} · ID број: ${item['applicantId']} · Сектор: ${item['applicantSector'] ?? '—'} · Крило/одделение: ${item['applicantWing']}'),
@@ -2249,10 +2296,14 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
             Text('Одлука: ${formatLocalTimestamp(item['decidedAt'])}'),
           if (approved || forwarded)
             Padding(padding: const EdgeInsets.only(top: 8),
-              child: Text(item['realizedAt'] == null ? 'Чека реализација' : 'Реализирано: ${formatLocalTimestamp(item['realizedAt'])}',
+              child: Text(realizationLabel(item),
                 style: const TextStyle(fontWeight: FontWeight.bold))),
           for (final raw in item['realizations'] as List? ?? const [])
             Text('Постапено · ${roles[raw['role']] ?? raw['role']} · ${raw['actorName']} · ${formatLocalTimestamp(raw['realizedAt'])}'),
+          if ((item['requestHistory'] as List? ?? const []).isNotEmpty)
+            ExpansionTile(title: const Text('Историја на постапување'), children: [
+              for (final event in item['requestHistory'] as List) ListTile(dense: true, title: Text(historyText(event as Map))),
+            ]),
           if ((item['directorNote']?.toString() ?? '').isNotEmpty) ...[
             const SizedBox(height: 10),
             Container(
@@ -2304,6 +2355,8 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
               ],
             ),
           ),
+          if (item['canClassify'] == true)
+            Align(alignment: Alignment.centerRight, child: OutlinedButton.icon(onPressed: () => classifyLegacy(item), icon: const Icon(Icons.category_outlined), label: const Text('Потврди намена'))),
           if (role == 'director' && pending)
             Align(
               alignment: Alignment.centerRight,
@@ -2316,7 +2369,7 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
               onPressed: realizing ? null : () => confirmRealization(item),
               icon: const Icon(Icons.check_circle_outline), label: const Text('Потврди дека е постапено'),
             )),
-          if (source && approved && item['canForward'] == true)
+          if (source && item['canForward'] == true)
             Align(
               alignment: Alignment.centerRight,
               child: FilledButton.tonalIcon(

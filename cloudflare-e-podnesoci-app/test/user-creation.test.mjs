@@ -214,6 +214,7 @@ test("source users submit structured requests and director sees every field", as
     rightToRequest: "yes",
     reportOrSanction: "no",
     activeBan: "unknown",
+    purpose: "one_time_visit",
     oneTimeVisit: true,
     noPreviousOneTimeVisit: false,
     lastOneTimeVisit: "2026-11-20",
@@ -243,7 +244,7 @@ test("source users submit structured requests and director sees every field", as
   assert.equal(rejectedSubmit.status, 201, JSON.stringify(rejectedBody));
   const peerSubmission = await send(store, "/api/requests", {
     method: "POST", cookie: peerCookie,
-    body: { ...payload, applicantName: "Second Applicant", applicantId: "007777" },
+    body: { ...payload, applicantName: "Second Applicant", applicantId: "007777", purpose: "item_entry", itemName: "Test item", itemQuantity: 2, oneTimeVisit: false, noPreviousOneTimeVisit: false, lastOneTimeVisit: null },
   });
   const peerSubmissionBody = await peerSubmission.json();
   assert.equal(peerSubmission.status, 201, JSON.stringify(peerSubmissionBody));
@@ -321,8 +322,8 @@ test("source users submit structured requests and director sees every field", as
     "peers can see requests still awaiting approval");
   assert.equal(sectorStatusRows.find((request) => request.id === submittedBody.id)?.canForward, false,
     "sector peers can review approved requests without gaining the sender's forwarding control");
-  assert.equal(sectorStatusRows.find((request) => request.id === peerSubmissionBody.id)?.canForward, true,
-    "the original sender keeps forwarding control for their own approved request");
+  assert.equal(sectorStatusRows.find((request) => request.id === peerSubmissionBody.id)?.canForward, false,
+    "pending requests cannot be forwarded");
 
   for (const [role, cookie] of [["main_gate", gateCookie], ["visitation", visitationCookie]]) {
     const allApproved = await send(store, "/api/requests", { cookie });
@@ -340,10 +341,16 @@ test("source users submit structured requests and director sees every field", as
       `${role} cannot see rejected requests`);
   }
 
+  const beforeForward = await send(store, `/api/requests/${submittedBody.id}/realize`, { method: "POST", cookie: gateCookie, body: {} });
+  assert.equal(beforeForward.status, 409, "Director approval alone is insufficient");
+  const wrongRecipient = await send(store, `/api/requests/${submittedBody.id}/forward`, {
+    method: "POST", cookie: staffCookie, body: { recipients: ["visitation"] },
+  });
+  assert.equal(wrongRecipient.status, 403);
   const forwarded = await send(store, `/api/requests/${submittedBody.id}/forward`, {
     method: "POST",
     cookie: staffCookie,
-    body: { recipients: ["visitation"] },
+    body: { recipients: ["main_gate"] },
   });
   assert.equal(forwarded.status, 200, await forwarded.text());
   for (const [role, cookie] of [["main_gate", gateCookie], ["visitation", visitationCookie]]) {
@@ -396,30 +403,74 @@ test("source users submit structured requests and director sees every field", as
   assert.equal(analytics.some(user => "password_hash" in user), false);
   const realizedPath = `/api/requests/${submittedBody.id}/realize`;
   const doRealize = (cookie, path = realizedPath) => send(store, path, { cookie, method: "POST", body: {} });
-  assert.equal((await doRealize(gateCookie)).status, 403, "Non-recipient cannot realize forwarded request");
+  assert.equal((await doRealize(visitationCookie)).status, 403, "Non-recipient cannot realize forwarded request");
   assert.equal((await doRealize(staffCookie)).status, 403);
   assert.equal((await doRealize(visitationCookie, `/api/requests/${peerSubmissionBody.id}/realize`)).status, 409);
-  const confirmation = await (await doRealize(visitationCookie)).json();
+  const confirmation = await (await doRealize(gateCookie)).json();
   assert.ok(confirmation.realizedAt && confirmation.confirmedAt);
-  const repeated = await (await doRealize(visitationCookie)).json();
+  const repeated = await (await doRealize(gateCookie)).json();
   assert.equal(repeated.confirmedAt, confirmation.confirmedAt);
   for (const cookie of [staffCookie, peerCookie, directorCookie, gateCookie, visitationCookie, ...observers]) {
     const visible = (await (await send(store, "/api/requests?q=000123456", { cookie })).json()).requests[0];
     assert.equal(visible.realizedAt, confirmation.realizedAt);
     assert.equal(visible.realizations.length, 1);
-    assert.equal(visible.realizations[0].actorName, "Visitation");
+    assert.equal(visible.realizations[0].actorName, "Main Gate");
+    assert.deepEqual(visible.requestHistory.map(e=>e.action), ["submit-request", "approved", "forward-request", "realize-request:main_gate"]);
+    assert.equal(visible.requestHistory[1].actorName, "Director");
+    assert.equal(visible.requestHistory[2].details.recipients[0], "main_gate");
   }
   assert.equal((await (await send(store, "/api/profile", { cookie: staffCookie })).json()).profile.stats.realized, 1);
-  // Two recipients must both confirm; the first timestamp remains unchanged.
-  await send(store, `/api/requests/${peerSubmissionBody.id}/decision`, { cookie: directorCookie, method: "POST", body: { decision: "approve" } });
-  await send(store, `/api/requests/${peerSubmissionBody.id}/forward`, { cookie: peerCookie, method: "POST", body: { recipients: ["main_gate", "visitation"] } });
-  const bothPath = `/api/requests/${peerSubmissionBody.id}/realize`;
-  const first = await (await doRealize(gateCookie, bothPath)).json();
-  assert.equal(first.realizedAt, null);
-  const second = await (await doRealize(visitationCookie, bothPath)).json();
+  // Item entry is independent from visits: only visitation can act, after manual forwarding.
+  const peerPath = `/api/requests/${peerSubmissionBody.id}`;
+  assert.equal((await send(store, peerPath + "/decision", { cookie: directorCookie, method: "POST", body: { decision: "approve" } })).status, 200);
+  assert.equal((await doRealize(visitationCookie, peerPath + "/realize")).status, 409);
+  assert.equal((await send(store, peerPath + "/forward", { cookie: peerCookie, method: "POST", body: { recipients: ["main_gate", "visitation"] } })).status, 403);
+  assert.equal((await send(store, peerPath + "/forward", { cookie: peerCookie, method: "POST", body: { recipients: ["visitation"] } })).status, 200);
+  assert.equal((await doRealize(gateCookie, peerPath + "/realize")).status, 403);
+  const second = await (await doRealize(visitationCookie, peerPath + "/realize")).json();
   assert.ok(second.realizedAt);
-  assert.equal((await (await doRealize(gateCookie, bothPath)).json()).confirmedAt, first.confirmedAt);
+  const itemRow = (await (await send(store, "/api/requests?q=007777", { cookie: directorCookie })).json()).requests[0];
+  assert.equal(itemRow.itemName, "Test item");
+  assert.equal(itemRow.itemQuantity, 2);
   assert.equal((await (await send(store, "/api/profile", { cookie: peerCookie })).json()).profile.stats.realized, 1);
+  // Other approved requests can be sent to BOTH services, but neither can act.
+  const otherPayload = { ...payload, applicantId: "12345", purpose: "other", oneTimeVisit: false,
+    noPreviousOneTimeVisit: false, lastOneTimeVisit: null };
+  for (const forged of [{ purpose: undefined }, { purpose: "item_entry" }, { purpose: "item_entry", itemName: "Test", itemQuantity: 0 },
+    { purpose: "item_entry", itemName: "Test", itemQuantity: 1.5 }, { purpose: "item_entry", itemName: "Test", itemQuantity: "2" },
+    { purpose: "other", oneTimeVisit: true }, { purpose: "other", itemName: "Test", itemQuantity: 2 }]) {
+    assert.equal((await send(store, "/api/requests", { cookie: staffCookie, method: "POST", body: { ...otherPayload, ...forged } })).status, 400);
+  }
+  const other = await send(store, "/api/requests", { cookie: staffCookie, method: "POST", body: otherPayload });
+  assert.equal(other.status, 201);
+  const otherId = (await other.json()).id, otherPath = `/api/requests/${otherId}`;
+  assert.equal((await send(store, otherPath + "/decision", { cookie: directorCookie, method: "POST", body: { decision: "approve" } })).status, 200);
+  assert.equal((await send(store, otherPath + "/forward", { cookie: staffCookie, method: "POST", body: { recipients: ["main_gate","visitation"] } })).status, 200);
+  for (const cookie of [gateCookie, visitationCookie]) {
+    const row = (await (await send(store, "/api/requests?q=12345", { cookie })).json()).requests.find(r => r.id === otherId);
+    assert.ok(row); assert.equal(row.canRealize, false);
+    assert.equal((await doRealize(cookie, otherPath + "/realize")).status, 403);
+    assert.equal((await send(store, otherPath + "/decision", { cookie, method: "POST", body: { decision: "approve" } })).status, 403);
+  }
+  assert.equal((await (await send(store, "/api/profile", { cookie: staffCookie })).json()).profile.stats.awaitingRealization, 0);
+  assert.equal((await send(store, `/api/requests/${rejectedBody.id}/forward`, { cookie: staffCookie, method: "POST", body: { recipients: ["main_gate"] } })).status, 409);
+  // Legacy ambiguous data remains readable and inactive until director classifies it.
+  const legacy = crypto.randomUUID(), old = new Date(Date.now() - 400*86400000).toISOString();
+  store.sql.exec("INSERT INTO requests(id,request_number,created_by,title,body,status,created_at,updated_at,recipient_roles,forwarded_at) SELECT ?,?,created_by,'Legacy','Unclassified old request','forwarded',?,?,?,? FROM requests WHERE id=?",
+    legacy, "EP-LEGACY", old, old, JSON.stringify(["main_gate"]), old, submittedBody.id);
+  const oldPath = `/api/requests/${legacy}`;
+  assert.equal((await doRealize(gateCookie, oldPath + "/realize")).status, 403);
+  assert.equal((await send(store, oldPath + "/classification", { cookie: staffCookie, method: "POST", body: { purpose: "item_entry", itemName:"Test", itemQuantity:1 } })).status, 403);
+  assert.equal((await send(store, oldPath + "/classification", { cookie: directorCookie, method: "POST", body: { purpose: "item_entry", itemName:"Test", itemQuantity:1 } })).status, 200);
+  const classified = (await (await send(store, "/api/requests?q=EP-LEGACY", { cookie: directorCookie })).json()).requests[0];
+  assert.equal(classified.status, "approved");
+  assert.equal(classified.requestHistory[0].details.requiresNewForward, true);
+  assert.equal(classified.requestHistory[0].details.previousForwardedAt, old);
+  assert.equal((await doRealize(visitationCookie, oldPath + "/realize")).status, 409);
+  assert.equal((await send(store, oldPath + "/forward", { cookie: staffCookie, method: "POST", body: { recipients: ["visitation"] } })).status, 200);
+  assert.equal((await doRealize(visitationCookie, oldPath + "/realize")).status, 200);
+  await store.alarm();
+  assert.ok((await (await send(store, "/api/requests?q=EP-LEGACY", { cookie: directorCookie })).json()).requests[0].requestHistory.length === 3);
 
   const invalidVisit = await send(store, "/api/requests", {
     method: "POST",
@@ -480,7 +531,7 @@ test("female unit, clinic, social service and admission unit have source-unit re
     const source = await createLogin(unit.username, unit.label, unit.role);
     const submitted = await send(store, "/api/requests", {
       method: "POST", cookie: source.cookie,
-      body: { ...payload, applicantId: `10020030${index}` },
+      body: { ...payload, applicantId: `10020030${index}`, purpose: unit.recipient === "main_gate" ? "one_time_visit" : "item_entry", oneTimeVisit: unit.recipient === "main_gate", noPreviousOneTimeVisit: unit.recipient === "main_gate", itemName: unit.recipient === "visitation" ? "Test item" : "", itemQuantity: unit.recipient === "visitation" ? 3 : null },
     });
     const createdRequest = await submitted.json();
     assert.equal(submitted.status, 201, `${unit.role} must be able to submit: ${JSON.stringify(createdRequest)}`);
@@ -1057,4 +1108,35 @@ test("chat history paginates past 200 messages within 30 days without duplicates
   assert.equal(second.messages.length,5);
   assert.equal(second.hasMore,false);
   assert.equal(new Set([...first.messages,...second.messages].map(m=>m.id)).size,205);
+});
+
+test("legacy migration preserves archived requests and gate confirmation times without guessing item entry", () => {
+  const old = makeStore();
+  const timestamp = "2025-07-01T10:00:00.000Z";
+  const confirmed = "2025-07-02T11:15:00.000Z";
+  old.sql.exec("ALTER TABLE requests DROP COLUMN purpose");
+  old.sql.exec("ALTER TABLE requests DROP COLUMN item_name");
+  old.sql.exec("ALTER TABLE requests DROP COLUMN item_quantity");
+  for (const [id, purposeFlag, recipients, body] of [
+    ["old-visit", 1, '["main_gate","visitation"]', "Recorded visit"],
+    ["old-unknown", 0, '["visitation"]', "Item mentioned in old text"],
+  ]) {
+    old.sql.exec("INSERT INTO requests(id,request_number,created_by,title,body,status,created_at,updated_at,one_time_visit,recipient_roles,forwarded_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+      id,id,"sender","Archive",body,"forwarded",timestamp,timestamp,purposeFlag,recipients,timestamp);
+  }
+  old.sql.exec("INSERT INTO request_realizations(request_id,role,actor_id,actor_name,realized_at) VALUES(?,?,?,?,?)",
+    "old-visit","main_gate","gate","Gate officer",confirmed);
+  const migrated = new EPodnesociStore(old.ctx,old.env);
+  const rows = migrated.sql.exec("SELECT id,purpose,created_at,realized_at,item_quantity,body FROM requests ORDER BY id").toArray();
+  assert.equal(rows.length,2);
+  assert.equal(rows[0].purpose,"legacy");
+  assert.equal(rows[0].body,"Item mentioned in old text");
+  assert.equal(rows[0].realized_at,null);
+  assert.equal(rows[1].purpose,"one_time_visit");
+  assert.equal(rows[1].created_at,timestamp);
+  assert.equal(rows[1].realized_at,confirmed);
+  assert.equal(rows[1].item_quantity,null);
+  new EPodnesociStore(old.ctx,old.env);
+  assert.equal(migrated.sql.exec("SELECT COUNT(*) AS total FROM requests").toArray()[0].total,2);
+  assert.equal(migrated.sql.exec("SELECT realized_at FROM request_realizations WHERE request_id='old-visit'").toArray()[0].realized_at,confirmed);
 });

@@ -7,6 +7,7 @@ import 'package:cryptography/cryptography.dart';
 import 'package:encrypt/encrypt.dart' as enc;
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'request_purpose.dart';
 
 const apiBase = String.fromEnvironment('ZDNP_API_BASE_URL',
   defaultValue: 'https://zdnp-e-podnesoci-app-api.totalmarketing2025.workers.dev');
@@ -78,10 +79,12 @@ class _HomePageState extends State<HomePage> {
   int locationGeneration = 0;
   String type = 'molba', right = 'unknown', sanction = 'unknown', ban = 'unknown';
   bool oneTime = false, noPrior = false, busy = false;
+  String? purpose;
+  final itemName = TextEditingController(), itemQuantity = TextEditingController();
   DateTime? lastVisit;
 
   @override
-  void dispose() { name.dispose(); id.dispose(); body.dispose(); super.dispose(); }
+  void dispose() { name.dispose(); id.dispose(); body.dispose(); itemName.dispose(); itemQuantity.dispose(); super.dispose(); }
 
   void show(String text) {
     if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
@@ -115,6 +118,9 @@ class _HomePageState extends State<HomePage> {
         'offlineId': randomHex(16),
         'offlineCreatedAt': DateTime.now().toUtc().toIso8601String(),
         'requestType': type,
+        'purpose': purpose!,
+        'itemName': purpose == 'item_entry' ? itemName.text.trim() : '',
+        'itemQuantity': purpose == 'item_entry' ? int.parse(itemQuantity.text.trim()) : null,
         'otherRequestType': '',
         'applicantName': name.text.trim(),
         'applicantId': id.text.trim(),
@@ -136,8 +142,8 @@ class _HomePageState extends State<HomePage> {
       );
       if (saved == null) return;
       show('Шифрираната датотека е зачувана на избраната локација.');
-      form.currentState!.reset(); name.clear(); id.clear(); body.clear();
-      setState(() { locationGeneration++; sector = null; wing = null; type = 'molba'; right = 'unknown'; sanction = 'unknown'; ban = 'unknown'; oneTime = false; noPrior = false; lastVisit = null; });
+      form.currentState!.reset(); name.clear(); id.clear(); body.clear(); itemName.clear(); itemQuantity.clear();
+      setState(() { locationGeneration++; sector = null; wing = null; type = 'molba'; right = 'unknown'; sanction = 'unknown'; ban = 'unknown'; purpose = null; oneTime = false; noPrior = false; lastVisit = null; });
     } catch (e) { show('Зачувувањето не успеа: ' + e.toString()); }
     finally { if (mounted) setState(() => busy = false); }
   }
@@ -177,8 +183,8 @@ class _HomePageState extends State<HomePage> {
     answer('Дали има право на барањето?', right, (v) => setState(() => right = v)),
     answer('Дали е под извештај или санкција?', sanction, (v) => setState(() => sanction = v)),
     answer('Дали има активни забрани?', ban, (v) => setState(() => ban = v)),
-    SwitchListTile(title: const Text('Еднократна посета'), value: oneTime,
-      onChanged: (v) => setState(() { oneTime = v; if (!v) { noPrior = false; lastVisit = null; } })),
+    PurposeFields(key: ValueKey('purpose-$locationGeneration'), purpose: purpose, itemName: itemName, quantity: itemQuantity,
+      onChanged: (v) => setState(() { purpose = v; oneTime = v == 'one_time_visit'; if (!oneTime) { noPrior = false; lastVisit = null; } })),
     if (oneTime) CheckboxListTile(title: const Text('Нема претходна еднократна посета'), value: noPrior,
       onChanged: (v) => setState(() { noPrior = v ?? false; if (noPrior) lastVisit = null; })),
     if (oneTime && !noPrior) OutlinedButton.icon(onPressed: chooseDate,
@@ -233,6 +239,8 @@ class _UploadPageState extends State<UploadPage> {
           final bytes = await file.readAsBytes();
           if (bytes.length > 262144) throw const FormatException('Датотеката е преголема.');
           final record = await Envelope.decrypt(bytes, auth.$3);
+          if (!mounted) return;
+          if (!await completeLegacyPurpose(context, record)) throw const FormatException('Намената не е потврдена.');
           if (!mounted) return;
           if (!await completeLegacyLocation(context, record)) {
             throw const FormatException('Не е избран сектор/крило; датотеката не е испратена.');
