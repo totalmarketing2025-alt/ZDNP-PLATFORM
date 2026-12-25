@@ -20,7 +20,11 @@ namespace ZdnpOfflineClient
         private readonly ComboBox rightToRequest = AnswerBox();
         private readonly ComboBox reportOrSanction = AnswerBox();
         private readonly ComboBox activeBan = AnswerBox();
-        private readonly CheckBox oneTimeVisit = new CheckBox();
+        private readonly ComboBox purpose = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList };
+        private readonly TextBox itemName = new TextBox { MaxLength = 200, Enabled = false };
+        private readonly NumericUpDown itemQuantity = new NumericUpDown { Minimum = 0, Maximum = 1000000, Value = 0, Enabled = false, DecimalPlaces = 0 };
+        private bool OneTimeVisit { get { return purpose.SelectedIndex == 0; } }
+        private string PurposeValue { get { return purpose.SelectedIndex == 0 ? "one_time_visit" : purpose.SelectedIndex == 1 ? "item_entry" : "other"; } }
         private readonly CheckBox noPreviousVisit = new CheckBox();
         private readonly DateTimePicker lastVisit = new DateTimePicker();
         private readonly Button saveButton = new Button();
@@ -112,17 +116,22 @@ namespace ZdnpOfflineClient
             offline.Controls.Add(Row("Под извештај или санкција?", reportOrSanction));
             offline.Controls.Add(Row("Има активни забрани?", activeBan));
 
-            oneTimeVisit.Text = "Поднесокот е за еднократна посета";
-            oneTimeVisit.AutoSize = true;
-            oneTimeVisit.CheckedChanged += (s, e) => {
-                noPreviousVisit.Enabled = oneTimeVisit.Checked;
-                lastVisit.Enabled = oneTimeVisit.Checked && !noPreviousVisit.Checked;
+            purpose.Items.AddRange(new object[] { "Еднократна посета", "Влез на предмет", "Друга намена" });
+            purpose.SelectedIndex = -1;
+            purpose.SelectedIndexChanged += (sender, e) => {
+                noPreviousVisit.Enabled = OneTimeVisit;
+                if (!OneTimeVisit) noPreviousVisit.Checked = false;
+                lastVisit.Enabled = OneTimeVisit && !noPreviousVisit.Checked;
+                itemName.Enabled = itemQuantity.Enabled = purpose.SelectedIndex == 1;
+                if (purpose.SelectedIndex != 1) { itemName.Clear(); itemQuantity.Value = 0; }
             };
-            offline.Controls.Add(new Panel { Width = 920, Height = 38, Controls = { oneTimeVisit } });
+            offline.Controls.Add(Row("Намена на поднесокот *", purpose));
+            offline.Controls.Add(Row("Предмет (за влез на предмет) *", itemName));
+            offline.Controls.Add(Row("Количина (цели парчиња) *", itemQuantity));
             noPreviousVisit.Text = "Нема претходна еднократна посета";
             noPreviousVisit.AutoSize = true;
             noPreviousVisit.Enabled = false;
-            noPreviousVisit.CheckedChanged += (s, e) => lastVisit.Enabled = oneTimeVisit.Checked && !noPreviousVisit.Checked;
+            noPreviousVisit.CheckedChanged += (s, e) => lastVisit.Enabled = OneTimeVisit && !noPreviousVisit.Checked;
             offline.Controls.Add(new Panel { Width = 920, Height = 34, Controls = { noPreviousVisit } });
             lastVisit.Format = DateTimePickerFormat.Short;
             lastVisit.MaxDate = DateTime.Today;
@@ -227,6 +236,47 @@ namespace ZdnpOfflineClient
             }
         }
 
+        private bool CompleteLegacyPurpose(Dictionary<string, object> record)
+        {
+            if (record.ContainsKey("purpose")) return true; // server validates the explicit payload
+            object one;
+            if (!record.TryGetValue("oneTimeVisit", out one) || !(one is bool))
+                throw new InvalidDataException("Недостасува ознаката за еднократна посета.");
+            if ((bool)one)
+            {
+                record["purpose"] = "one_time_visit"; record["itemName"] = ""; record["itemQuantity"] = null;
+                return true;
+            }
+            using (var dialog = new Form { Text = "Потврди намена на стар поднесок", Width = 560, Height = 400,
+                StartPosition = FormStartPosition.CenterParent, FormBorderStyle = FormBorderStyle.FixedDialog,
+                MaximizeBox = false, MinimizeBox = false })
+            {
+                var description = new TextBox { Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical,
+                    Left = 15, Top = 15, Width = 505, Height = 120,
+                    Text = Convert.ToString(record["applicantName"]) + Environment.NewLine + Convert.ToString(record["body"]) };
+                var choice = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Left = 15, Top = 145, Width = 505 };
+                choice.Items.AddRange(new object[] { "Влез на предмет", "Друга намена" });
+                var nameLabel = new Label { Text = "Предмет", Left = 15, Top = 185, Width = 120 };
+                var item = new TextBox { Left = 140, Top = 180, Width = 380, MaxLength = 200, Enabled = false };
+                var quantityLabel = new Label { Text = "Количина", Left = 15, Top = 225, Width = 120 };
+                var quantity = new NumericUpDown { Left = 140, Top = 220, Width = 140, Minimum = 0, Maximum = 1000000, Value = 0, Enabled = false };
+                var ok = new Button { Text = "Потврди", Left = 265, Top = 280, Width = 120, Enabled = false, DialogResult = DialogResult.OK };
+                var cancel = new Button { Text = "Прескокни", Left = 395, Top = 280, Width = 120, DialogResult = DialogResult.Cancel };
+                Action update = () => { item.Enabled = quantity.Enabled = choice.SelectedIndex == 0;
+                    ok.Enabled = choice.SelectedIndex == 1 || (choice.SelectedIndex == 0 && !String.IsNullOrWhiteSpace(item.Text) && quantity.Value >= 1); };
+                choice.SelectedIndexChanged += (sender, e) => update();
+                item.TextChanged += (sender, e) => update();
+                quantity.ValueChanged += (sender, e) => update();
+                dialog.Controls.AddRange(new Control[] { description, choice, nameLabel, item, quantityLabel, quantity, ok, cancel });
+                dialog.AcceptButton = ok; dialog.CancelButton = cancel;
+                if (dialog.ShowDialog(this) != DialogResult.OK) return false;
+                record["purpose"] = choice.SelectedIndex == 0 ? "item_entry" : "other";
+                record["itemName"] = choice.SelectedIndex == 0 ? item.Text.Trim() : "";
+                record["itemQuantity"] = choice.SelectedIndex == 0 ? (object)Decimal.ToInt32(quantity.Value) : null;
+                return true;
+            }
+        }
+
         private static ComboBox AnswerBox()
         {
             var box = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList };
@@ -272,7 +322,13 @@ namespace ZdnpOfflineClient
                     MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
-            if (oneTimeVisit.Checked && !noPreviousVisit.Checked && lastVisit.Value.Date > DateTime.Today)
+            if (purpose.SelectedIndex < 0 || (purpose.SelectedIndex == 1 && (String.IsNullOrWhiteSpace(itemName.Text) || itemQuantity.Value < 1)))
+            {
+                MessageBox.Show("Избери намена. За влез на предмет внеси предмет и количина.", "Недостасува намена",
+                    MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+            if (OneTimeVisit && !noPreviousVisit.Checked && lastVisit.Value.Date > DateTime.Today)
             {
                 MessageBox.Show("Датумот на последната посета не може да биде во иднина.", "Невалиден датум",
                     MessageBoxButtons.OK, MessageBoxIcon.Warning);
@@ -298,6 +354,9 @@ namespace ZdnpOfflineClient
                         { "offlineId", offlineId },
                         { "offlineCreatedAt", DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture) },
                         { "requestType", requestType.SelectedIndex == 0 ? "molba" : "baranje" },
+                        { "purpose", PurposeValue },
+                        { "itemName", purpose.SelectedIndex == 1 ? itemName.Text.Trim() : "" },
+                        { "itemQuantity", purpose.SelectedIndex == 1 ? (object)Decimal.ToInt32(itemQuantity.Value) : null },
                         { "otherRequestType", "" },
                         { "applicantName", applicantName.Text.Trim() },
                         { "applicantId", applicantId.Text.Trim() },
@@ -306,9 +365,9 @@ namespace ZdnpOfflineClient
                         { "rightToRequest", AnswerValue(rightToRequest) },
                         { "reportOrSanction", AnswerValue(reportOrSanction) },
                         { "activeBan", AnswerValue(activeBan) },
-                        { "oneTimeVisit", oneTimeVisit.Checked },
-                        { "noPreviousOneTimeVisit", oneTimeVisit.Checked && noPreviousVisit.Checked },
-                        { "lastOneTimeVisit", oneTimeVisit.Checked && !noPreviousVisit.Checked
+                        { "oneTimeVisit", OneTimeVisit },
+                        { "noPreviousOneTimeVisit", OneTimeVisit && noPreviousVisit.Checked },
+                        { "lastOneTimeVisit", OneTimeVisit && !noPreviousVisit.Checked
                             ? lastVisit.Value.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) : null },
                         { "body", body.Text.Trim() }
                     };
@@ -325,7 +384,7 @@ namespace ZdnpOfflineClient
                     applicantName.Clear(); applicantId.Clear(); applicantSector.SelectedIndex = -1; applicantWing.Items.Clear(); body.Clear();
                     requestType.SelectedIndex = 0;
                     rightToRequest.SelectedIndex = 0; reportOrSanction.SelectedIndex = 0; activeBan.SelectedIndex = 0;
-                    oneTimeVisit.Checked = false; noPreviousVisit.Checked = false; lastVisit.Value = DateTime.Today;
+                    purpose.SelectedIndex = -1; itemName.Clear(); itemQuantity.Value = 0; noPreviousVisit.Checked = false; lastVisit.Value = DateTime.Today;
                 }
                 catch (Exception error)
                 {
@@ -394,6 +453,7 @@ namespace ZdnpOfflineClient
                         var record = await Task.Run(() => OfflineCrypto.Decrypt(bytes, decryptPassword));
                         try { await Task.Run(() => BackupStore.Store(Convert.ToString(record["offlineId"]), bytes)); }
                         catch { backupLabel.Text = "Локалната backup копија не успеа; оригиналната датотека останува непроменета."; }
+                        if (!CompleteLegacyPurpose(record)) throw new InvalidDataException("Намената не е потврдена.");
                         if (!CompleteLegacyLocation(record)) throw new InvalidDataException("Не е избран сектор/крило; датотеката не е испратена.");
                         var response = await Task.Run(() => api.Submit(record));
                         object isDuplicate;

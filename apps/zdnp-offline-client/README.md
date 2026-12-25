@@ -57,3 +57,12 @@ the app, not the encrypted records. Take a backup before updating.
 ## 0.3.1 permanent local archive
 
 Encrypted managed records are no longer deleted automatically. Existing dated backup folders are checked for missing managed records before the 30-day snapshot rotation; original files are never modified. Keep the original passphrases. Both new source roles are accepted by the upload client.
+
+## 0.3.2 purpose-based requests
+
+The Windows and mobile offline forms require the same structured purpose and
+item/quantity fields as Online. The encrypted V1 format remains unchanged. Old
+files can be decrypted and uploaded; old visit flags are recognized and other
+legacy files require an explicit item/other choice at import. The original
+encrypted file, passphrase and offline ID are preserved. Existing program IDs
+and local archive directories remain unchanged.
