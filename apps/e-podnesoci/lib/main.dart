@@ -10,6 +10,7 @@ import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
 import 'package:material_ui/material_ui.dart';
 import 'src/api.dart';
+import 'src/cupertino_locale_fallback.dart';
 import 'src/windows_notifications.dart';
 import 'src/offline_import_page.dart';
 import 'src/request_purpose.dart';
@@ -223,9 +224,7 @@ class _EPodnesociAppState extends State<EPodnesociApp> {
         localizationsDelegates: const [
           GlobalMaterialLocalizations.delegate,
           flutter_localizations.GlobalWidgetsLocalizations.delegate,
-          // Keep the SDK delegate for the existing Flutter/localizations setup.
-          // ignore: deprecated_member_use
-          flutter_localizations.GlobalCupertinoLocalizations.delegate,
+          CupertinoLocaleFallback(),
         ],
         debugShowCheckedModeBanner: false,
         theme: ThemeData(
