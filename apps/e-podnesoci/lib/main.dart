@@ -223,6 +223,7 @@ class _EPodnesociAppState extends State<EPodnesociApp> {
         localizationsDelegates: const [
           GlobalMaterialLocalizations.delegate,
           flutter_localizations.GlobalWidgetsLocalizations.delegate,
+          flutter_localizations.GlobalCupertinoLocalizations.delegate,
         ],
         debugShowCheckedModeBanner: false,
         theme: ThemeData(

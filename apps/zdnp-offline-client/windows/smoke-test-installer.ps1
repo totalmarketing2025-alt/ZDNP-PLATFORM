@@ -24,6 +24,17 @@ try {
     $dataSentinel = Join-Path $dataRoot ('upgrade-test-' + [guid]::NewGuid().ToString('N') + '.txt')
     Set-Content -LiteralPath $dataSentinel -Value 'local-data' -NoNewline
     try {
+        # Simulate an unreadable existing file: setup must refuse the upgrade,
+        # rather than replacing binaries or silently skipping the backup.
+        $locked = [IO.File]::Open($dataSentinel,[IO.FileMode]::Open,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)
+        $before = (Get-FileHash $installedExe).Hash
+        try {
+            $blocked = Start-Process -FilePath $setup -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -PassThru
+            if (!$blocked.WaitForExit(45000)) { Stop-Process -Id $blocked.Id -Force; throw 'Backup failure did not exit setup.' }
+            if ($blocked.ExitCode -eq 0) { throw 'Setup incorrectly proceeded with unreadable backup source.' }
+        } finally { $locked.Dispose() }
+        if ((Get-FileHash $installedExe).Hash -ne $before) { throw 'Failed backup modified installed executable.' }
+        Write-Host 'Failed pre-upgrade backup blocked installation without changing previous executable.'
         $upgrade = Start-Process -FilePath $setup -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait -PassThru
         if ($upgrade.ExitCode -ne 0) { throw "Offline in-place setup failed ($($upgrade.ExitCode))." }
         if (!(Test-Path $installedExe) -or (Get-Content -LiteralPath $sentinel -Raw) -ne 'preserve' -or (Get-Content -LiteralPath $dataSentinel -Raw) -ne 'local-data') { throw 'Installer did not preserve existing installation or local data.' }

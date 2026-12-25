@@ -85,6 +85,25 @@ namespace ZdnpOfflineClient
             disconnectButton.Click += (s,e) => DisconnectNotifications();
             Shown += async (sender, args) => {
                 if (startHidden) Hide();
+                if (smoke) {
+                    var smokeTimer = new Timer { Interval = 1000 };
+                    bool ready = false;
+                    smokeTimer.Tick += (s,e) => {
+                        smokeTimer.Stop();
+                        if (ready) { smokeTimer.Dispose(); exiting = true; Close(); return; }
+                        try {
+                            Close();
+                            bool hidden = !Visible && !IsDisposed;
+                            RestoreWindow();
+                            string result = hidden && Visible ? "PASS tray-hide-restore" : "FAIL tray-hide-restore";
+                            string path = Environment.GetEnvironmentVariable("ZDNP_SMOKE_RESULT");
+                            if (!String.IsNullOrEmpty(path)) File.WriteAllText(path,result);
+                        } catch {}
+                        ready = true; smokeTimer.Interval = 15000; smokeTimer.Start();
+                    };
+                    smokeTimer.Start();
+                    return;
+                }
                 if (!smoke) { try { BackgroundState.DefaultStartup(); } catch {} }
                 scheduledBackup = await Task.Run(() => BackupStore.RegisterTask());
                 await RefreshBackup();

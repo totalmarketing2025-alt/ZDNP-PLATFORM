@@ -4,6 +4,7 @@
 #include <flutter/method_channel.h>
 #include <flutter/standard_method_codec.h>
 #include <memory>
+#include <cstring>
 #include <string>
 
 // UI-thread owned Windows tray; the Dart engine remains active when hidden.
@@ -16,6 +17,8 @@ inline HWND window = nullptr;
 inline WNDPROC original = nullptr;
 inline bool tray = false;
 inline UINT taskbar_message = 0;
+inline constexpr UINT_PTR kSmokeTimer=9871;
+inline bool smoke_ready=false;
 inline std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> channel;
 
 inline bool HasArg(const wchar_t* arg) {
@@ -93,7 +96,30 @@ inline void Menu() {
   if(choice==2 && !SetStartup(!StartupEnabled())) MessageBoxW(window,L"Не може да се смени автоматското стартување.",L"ZDNP",MB_ICONWARNING);
   if(choice==3) PostMessageW(window,kExit,0,0);
 }
+inline void ReportSmoke(const char* message) {
+  wchar_t path[32768]; DWORD n=GetEnvironmentVariableW(L"ZDNP_SMOKE_RESULT",path,32768);
+  if(!n || n>=32768) return;
+  HANDLE file=CreateFileW(path,GENERIC_WRITE,FILE_SHARE_READ,nullptr,CREATE_ALWAYS,FILE_ATTRIBUTE_NORMAL,nullptr);
+  if(file==INVALID_HANDLE_VALUE) return;
+  DWORD written=0; WriteFile(file,message,static_cast<DWORD>(strlen(message)),&written,nullptr); CloseHandle(file);
+}
 inline LRESULT CALLBACK WndProc(HWND hwnd,UINT message,WPARAM w,LPARAM l) {
+  if(message==WM_TIMER && w==kSmokeTimer) {
+    KillTimer(hwnd,kSmokeTimer);
+    if(smoke_ready) { DestroyWindow(hwnd); return 0; }
+    bool ok=true;
+    if(tray) {
+      Show();
+      SendMessageW(hwnd,WM_CLOSE,0,0);
+      ok=!IsWindowVisible(hwnd);
+      Show();
+      ok=ok && IsWindowVisible(hwnd);
+    }
+    ReportSmoke(ok?(tray?"PASS tray-hide-restore":"PASS background-process; Explorer tray unavailable"):"FAIL tray-hide-restore");
+    smoke_ready=true;
+    SetTimer(hwnd,kSmokeTimer,15000,nullptr);
+    return 0;
+  }
   if(message==taskbar_message && taskbar_message) { AddTray(); return 0; }
   if(message==kShow) { Show(); return 0; }
   if(message==kExit) { DestroyWindow(hwnd); return 0; }
@@ -117,6 +143,7 @@ inline void Attach(HWND hwnd,flutter::BinaryMessenger* messenger) {
   window=hwnd; taskbar_message=RegisterWindowMessageW(L"TaskbarCreated");
   original=reinterpret_cast<WNDPROC>(SetWindowLongPtrW(hwnd,GWLP_WNDPROC,reinterpret_cast<LONG_PTR>(WndProc)));
   AddTray(); DefaultStartup();
+  if(HasArg(L"--ci-smoke-background")) SetTimer(hwnd,kSmokeTimer,2000,nullptr);
   channel=std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
       messenger,"zdnp/windows-background",&flutter::StandardMethodCodec::GetInstance());
   channel->SetMethodCallHandler([](const auto& call,auto result){

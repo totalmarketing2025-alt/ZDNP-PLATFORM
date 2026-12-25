@@ -26,7 +26,7 @@ begin
           if not CopyVerifiedTree(SourceFile, DestFile) then exit;
         end else begin
           SourceHash := GetSHA256OfFile(SourceFile);
-          if (SourceHash = '') or (not FileCopy(SourceFile, DestFile, False)) then exit;
+          if (SourceHash = '') or (not CopyFile(SourceFile, DestFile, False)) then exit;
           if (GetSHA256OfFile(DestFile) <> SourceHash) or
              (GetSHA256OfFile(SourceFile) <> SourceHash) then exit;
         end;
