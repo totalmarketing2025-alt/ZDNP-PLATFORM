@@ -3,6 +3,8 @@ name: ZDNP offline e-PODNESOCI clients
 on:
   push:
     paths:
+      - "apps/windows-upgrade-backup.iss"
+      - "apps/windows-background-smoke.ps1"
       - "apps/zdnp-offline-client/**"
       - "cloudflare-e-podnesoci-app/src/worker.js"
       - "cloudflare-e-podnesoci-app/wrangler.toml"
@@ -10,6 +12,8 @@ on:
       - ".github/workflows/zdnp-offline-client.yml"
   pull_request:
     paths:
+      - "apps/windows-upgrade-backup.iss"
+      - "apps/windows-background-smoke.ps1"
       - "apps/zdnp-offline-client/**"
       - "cloudflare-e-podnesoci-app/src/worker.js"
       - "cloudflare-e-podnesoci-app/wrangler.toml"

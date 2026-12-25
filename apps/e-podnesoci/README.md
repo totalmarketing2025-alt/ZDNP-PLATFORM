@@ -93,3 +93,21 @@ ones as item entry or other. Incompatible old forwarding is recorded and require
 a new manual forward. Completed history is not rewritten. Older clients must
 upgrade for new submissions. Audit entries record actor ID, name, role, time,
 action and routing details and are displayed in the request and PDF.
+
+### 0.3.3 Windows background and upgrade safety
+
+- Close/minimize to the Windows notification area; right-click to open, toggle
+  start at Windows sign-in, or exit completely. A second launch restores the
+  running window. Windows notifications contain only generic event counts.
+- Events are polled independently of dashboard filters every five seconds while
+  authenticated, even with the window hidden. The server checks audience and chat
+  membership; no background password or new account permission is granted.
+- If the eight-hour session expires, sign in again; Windows must be signed in
+  and online to receive notices. The OS can suppress balloons via notification
+  preferences. The first connection starts at the current event cursor.
+- Before updating, use **Exit completely** in the tray menu. Setup preserves a
+  SHA-256-verified snapshot of the previous installation in
+  `%ProgramFiles%\ZDNP Upgrade Backups\Online`; setup fails before writing files
+  if snapshot verification fails. Live requests remain in Cloudflare, and secure
+  session tokens are deliberately not included. Daily Cloudflare recovery
+  checkpoints remain separate. Uninstall does not delete upgrade snapshots.

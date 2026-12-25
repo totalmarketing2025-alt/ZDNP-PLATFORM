@@ -3,10 +3,14 @@ name: e-PODNESOCI Android and Windows
 on:
   push:
     paths:
+      - "apps/windows-upgrade-backup.iss"
+      - "apps/windows-background-smoke.ps1"
       - "apps/e-podnesoci/**"
       - ".github/workflows/e-podnesoci-app.yml"
   pull_request:
     paths:
+      - "apps/windows-upgrade-backup.iss"
+      - "apps/windows-background-smoke.ps1"
       - "apps/e-podnesoci/**"
       - ".github/workflows/e-podnesoci-app.yml"
   workflow_dispatch:
@@ -51,7 +55,7 @@ jobs:
           test -f android/app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml
       - run: flutter analyze
       - name: Test offline import envelope
-        run: flutter test test/offline_import_test.dart
+        run: flutter test
       - name: Build release APK
         run: flutter build apk --release --dart-define=ZDNP_API_BASE_URL=https://zdnp-e-podnesoci-app-api.totalmarketing2025.workers.dev
       - name: Verify APK launcher resources

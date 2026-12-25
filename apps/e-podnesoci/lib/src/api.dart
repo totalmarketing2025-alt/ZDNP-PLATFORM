@@ -30,6 +30,7 @@ class PortalApi {
   final HttpClient _client = HttpClient()
     ..connectionTimeout = const Duration(seconds: 15);
   String? _sessionId;
+  bool get hasSession => _sessionId != null;
 
   Future<void> restoreSession() async {
     _sessionId = await _secureStorage.read(key: _sessionKey);
@@ -62,6 +63,10 @@ class PortalApi {
   Future<Map<String, dynamic>> me() => get('/api/me');
 
   Future<Map<String, dynamic>> profile() => get('/api/profile');
+
+  Future<Map<String, dynamic>> notifications(int? after) =>
+      get('/api/notifications${after == null ? '' : '?after=$after'}');
+
 
   Future<List<dynamic>> requestAnalytics() async {
     final result = await get('/api/request-analytics');
@@ -465,8 +470,9 @@ class PortalApi {
     request.headers.set(HttpHeaders.acceptHeader, 'application/json');
     // Set every header before writing the request body: Dart freezes headers once
     // the body is written, so authenticated POST requests must add the session first.
-    if (useSession && _sessionId != null) {
-      request.headers.set(HttpHeaders.cookieHeader, 'sid=$_sessionId');
+    final sentSession = useSession ? _sessionId : null;
+    if (sentSession != null) {
+      request.headers.set(HttpHeaders.cookieHeader, 'sid=$sentSession');
     }
     if (body != null) {
       request.headers.contentType = ContentType.json;
@@ -488,7 +494,7 @@ class PortalApi {
       }
     }
     if (response.statusCode < 200 || response.statusCode >= 300) {
-      if (response.statusCode == 401 && path != '/api/login') {
+      if (response.statusCode == 401 && path != '/api/login' && sentSession == _sessionId) {
         _sessionId = null;
         await _secureStorage.delete(key: _sessionKey);
       }

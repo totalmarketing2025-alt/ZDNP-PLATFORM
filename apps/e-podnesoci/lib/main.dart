@@ -10,6 +10,8 @@ import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
 import 'package:material_ui/material_ui.dart';
 import 'src/api.dart';
+import 'src/cupertino_locale_fallback.dart';
+import 'src/windows_notifications.dart';
 import 'src/offline_import_page.dart';
 import 'src/request_purpose.dart';
 
@@ -144,6 +146,18 @@ class _EPodnesociAppState extends State<EPodnesociApp> {
   final api = PortalApi();
   Map<String, dynamic>? user;
   bool loading = true;
+  WindowsNotifications? windowsNotifications;
+  Timer? restoreRetry;
+  int sessionGeneration = 0;
+
+  void _startWindowsNotifications() {
+    windowsNotifications?.dispose();
+    final id = user?['id']?.toString();
+    if (!Platform.isWindows || id == null || user?['mustChangePassword'] == true) return;
+    windowsNotifications = WindowsNotifications(api, id, () {
+      if (mounted && user?['id']?.toString() == id) setState(() => user = null);
+    })..start();
+  }
 
   @override
   void initState() {
@@ -152,29 +166,52 @@ class _EPodnesociAppState extends State<EPodnesociApp> {
   }
 
   Future<void> _restore() async {
+    final generation = sessionGeneration;
     try {
       await api.restoreSession();
-      user = await api.me();
+      if (!mounted || generation != sessionGeneration) return;
+      final restored = api.hasSession ? await api.me() : null;
+      if (!mounted || generation != sessionGeneration) return;
+      user = restored;
+      _startWindowsNotifications();
     } catch (_) {
+      if (!mounted || generation != sessionGeneration) return;
       user = null;
+      // A hidden Windows launch can happen before Wi-Fi is available.
+      // Retry only while an existing valid-looking saved token is present.
+      if (Platform.isWindows && api.hasSession) {
+        restoreRetry?.cancel();
+        restoreRetry = Timer(const Duration(seconds: 5), _restore);
+      }
     } finally {
-      if (mounted) setState(() => loading = false);
+      if (mounted && generation == sessionGeneration) setState(() => loading = false);
     }
   }
 
   Future<void> _login(String name, String password) async {
+    restoreRetry?.cancel();
+    final generation = ++sessionGeneration;
     await api.login(username: name, password: password);
-    user = await api.me();
-    if (mounted) setState(() {});
+    final loggedIn = await api.me();
+    if (!mounted || generation != sessionGeneration) return;
+    user = loggedIn;
+    _startWindowsNotifications();
+    setState(() {});
   }
 
   Future<void> _logout() async {
-    await api.logout();
-    if (mounted) setState(() => user = null);
+    restoreRetry?.cancel();
+    sessionGeneration++;
+    windowsNotifications?.dispose();
+    try { await api.logout(); } finally {
+      if (mounted) setState(() => user = null);
+    }
   }
 
   @override
   void dispose() {
+    restoreRetry?.cancel();
+    windowsNotifications?.dispose();
     api.dispose();
     super.dispose();
   }
@@ -187,6 +224,7 @@ class _EPodnesociAppState extends State<EPodnesociApp> {
         localizationsDelegates: const [
           GlobalMaterialLocalizations.delegate,
           flutter_localizations.GlobalWidgetsLocalizations.delegate,
+          CupertinoLocaleFallback(),
         ],
         debugShowCheckedModeBanner: false,
         theme: ThemeData(

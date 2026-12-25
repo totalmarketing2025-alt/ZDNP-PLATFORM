@@ -1,5 +1,5 @@
 #ifndef AppVersion
-#define AppVersion "0.3.2+9"
+#define AppVersion "0.3.3+10"
 #endif
 
 #define AppName "e-ПОДНЕСОЦИ · Идризово"
@@ -28,6 +28,7 @@ WizardSmallImageBackColor=clWhite
 UninstallDisplayName={#AppName}
 UninstallDisplayIcon={app}\{#AppExe}
 SetupLogging=yes
+AppMutex=Local\ZDNPOnlineClient
 CloseApplications=yes
 RestartApplications=no
 DisableProgramGroupPage=yes
@@ -55,6 +56,7 @@ FinishedHeadingLabel=Инсталацијата е завршена
 FinishedLabel=Апликацијата е инсталирана и подготвена за користење.
 
 [Code]
+#include "..\windows-upgrade-backup.iss"
 function IsVCRuntimeInstalled: Boolean;
 var
   Installed: Cardinal;

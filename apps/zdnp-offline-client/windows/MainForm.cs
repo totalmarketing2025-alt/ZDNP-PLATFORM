@@ -36,27 +36,155 @@ namespace ZdnpOfflineClient
         private readonly Label selectedFilesLabel = new Label();
         private readonly Label statusLabel = new Label();
         private readonly Label backupLabel = new Label();
+        internal const string WindowTitle = "ZDNP · е‑Поднесоци офлајн";
+        private readonly NotifyIcon tray = new NotifyIcon();
+        private readonly Label connectionLabel = new Label { Width = 920, Height = 32, Text = "Известувања: неповрзано" };
+        private readonly Button connectButton = new Button { Width = 210, Height = 36, Text = "Поврзи за известувања" };
+        private readonly Button disconnectButton = new Button { Width = 180, Height = 36, Text = "Исклучи известувања" };
+        private PortalApi notificationApi;
+        private string notificationUser;
+        private long? notificationCursor;
+        private bool notificationBusy, exiting, restoring = true;
+        private int connectionGeneration;
         private readonly Timer refreshTimer = new Timer { Interval = 5000 };
         private bool refreshingBackup = false;
         private bool scheduledBackup = false;
         private string lastImportDirectory;
         private string[] selectedFiles = new string[0];
 
-        public MainForm()
+        public MainForm(bool startHidden = false, bool smoke = false)
         {
-            Text = "ZDNP · е‑Поднесоци офлајн";
+            Text = WindowTitle;
             StartPosition = FormStartPosition.CenterScreen;
             MinimumSize = new Size(820, 700);
             Size = new Size(1040, 850);
             Font = new Font("Segoe UI", 10F);
             BuildInterface();
+            if (smoke) restoring = false;
+            tray.Icon = SystemIcons.Application;
+            tray.Text = "ZDNP Offline";
+            tray.Visible = true;
+            var menu = new ContextMenuStrip();
+            menu.Items.Add("Отвори ZDNP", null, (s,e) => RestoreWindow());
+            var startup = new ToolStripMenuItem("Стартувај со Windows") { CheckOnClick = false };
+            startup.Click += (s,e) => {
+                try { BackgroundState.SetStartup(!BackgroundState.StartupEnabled()); startup.Checked = BackgroundState.StartupEnabled(); }
+                catch { MessageBox.Show("Не може да се смени автоматското стартување."); }
+            };
+            menu.Opening += (s,e) => { try { startup.Checked = BackgroundState.StartupEnabled(); } catch {} };
+            menu.Items.Add(startup);
+            menu.Items.Add("Излези целосно", null, (s,e) => { exiting = true; Close(); });
+            tray.ContextMenuStrip = menu;
+            tray.DoubleClick += (s,e) => RestoreWindow();
+            tray.BalloonTipClicked += (s,e) => RestoreWindow();
+            FormClosing += (s,e) => {
+                if (!exiting && e.CloseReason == CloseReason.UserClosing) { e.Cancel = true; Hide(); }
+            };
+            Resize += (s,e) => { if (WindowState == FormWindowState.Minimized) Hide(); };
+            connectButton.Click += async (s,e) => await ConnectNotifications();
+            disconnectButton.Click += (s,e) => DisconnectNotifications();
             Shown += async (sender, args) => {
+                if (startHidden) Hide();
+                if (smoke) {
+                    var smokeTimer = new Timer { Interval = 1000 };
+                    bool ready = false;
+                    smokeTimer.Tick += (s,e) => {
+                        smokeTimer.Stop();
+                        if (ready) { smokeTimer.Dispose(); exiting = true; Close(); return; }
+                        try {
+                            Close();
+                            bool hidden = !Visible && !IsDisposed;
+                            RestoreWindow();
+                            string result = hidden && Visible ? "PASS tray-hide-restore" : "FAIL tray-hide-restore";
+                            string path = Environment.GetEnvironmentVariable("ZDNP_SMOKE_RESULT");
+                            if (!String.IsNullOrEmpty(path)) File.WriteAllText(path,result);
+                        } catch {}
+                        ready = true; smokeTimer.Interval = 15000; smokeTimer.Start();
+                    };
+                    smokeTimer.Start();
+                    return;
+                }
+                if (!smoke) { try { BackgroundState.DefaultStartup(); } catch {} }
                 scheduledBackup = await Task.Run(() => BackupStore.RegisterTask());
                 await RefreshBackup();
-                if (!IsDisposed) refreshTimer.Start();
+                if (!IsDisposed) { refreshTimer.Start(); if (!smoke) await PollNotifications(); }
             };
-            refreshTimer.Tick += async (sender, args) => await RefreshBackup();
-            FormClosed += (sender, args) => { refreshTimer.Stop(); refreshTimer.Dispose(); };
+            refreshTimer.Tick += async (sender, args) => { await RefreshBackup(); await PollNotifications(); };
+            FormClosed += (sender, args) => { refreshTimer.Stop(); refreshTimer.Dispose(); tray.Visible = false; tray.Dispose(); };
+        }
+
+        private void RestoreWindow() { Show(); WindowState = FormWindowState.Normal; Activate(); }
+        protected override void WndProc(ref Message m)
+        {
+            if (m.Msg == 0x8000 + 49) { RestoreWindow(); return; }
+            if (m.Msg == 0x8000 + 50) { exiting = true; Close(); return; }
+            base.WndProc(ref m);
+        }
+        private void SetNotificationAccount(PortalApi api, Dictionary<string,object> me)
+        {
+            if (me.ContainsKey("mustChangePassword") && Convert.ToBoolean(me["mustChangePassword"]))
+                throw new InvalidOperationException("Прво смени ја почетната лозинка во главната апликација.");
+            string id = Convert.ToString(me["id"]);
+            if (String.IsNullOrEmpty(id)) throw new InvalidDataException("Невалиден профил.");
+            connectionGeneration++;
+            notificationApi = api; notificationUser = id;
+            notificationCursor = BackgroundState.ReadCursor(id);
+            try { BackgroundState.StoreSession(api.SessionId); }
+            catch { connectionLabel.Text = "Поврзано само до затворање на програмата."; return; }
+            connectionLabel.Text = "Известувања: поврзано · " + Convert.ToString(me["roleLabel"]);
+        }
+        private void DisconnectNotifications()
+        {
+            connectionGeneration++; restoring = false; notificationApi = null; notificationUser = null; notificationCursor = null;
+            try { BackgroundState.ClearSession(); } catch { connectionLabel.Text = "Не успеа локалното бришење на сесијата."; return; }
+            connectionLabel.Text = "Известувања: неповрзано";
+        }
+        private async Task ConnectNotifications()
+        {
+            if (notificationBusy || String.IsNullOrWhiteSpace(username.Text) || String.IsNullOrEmpty(accountPassword.Text)) {
+                connectionLabel.Text = "Внеси корисничко име и лозинка и обиди се повторно."; return;
+            }
+            notificationBusy = true; connectButton.Enabled = false;
+            int generation = ++connectionGeneration;
+            try {
+                var api = new PortalApi(); string name = username.Text.Trim(), password = accountPassword.Text;
+                var me = await Task.Run(() => { api.Login(name,password); return api.Me(); });
+                if (!IsDisposed && generation == connectionGeneration) { restoring = false; SetNotificationAccount(api,me); accountPassword.Clear(); }
+            } catch (Exception error) {
+                if (!IsDisposed && generation == connectionGeneration) connectionLabel.Text = "Поврзувањето не успеа: " + error.Message;
+            } finally { notificationBusy = false; if (!IsDisposed) connectButton.Enabled = true; }
+        }
+        private async Task PollNotifications()
+        {
+            if (notificationBusy || IsDisposed) return;
+            notificationBusy = true;
+            int generation = connectionGeneration;
+            try {
+                if (notificationApi == null && restoring) {
+                    string token = BackgroundState.ReadSession();
+                    if (String.IsNullOrEmpty(token)) { restoring = false; return; }
+                    var restoredApi = new PortalApi(); restoredApi.RestoreSession(token);
+                    var me = await Task.Run(() => restoredApi.Me());
+                    if (IsDisposed || generation != connectionGeneration) return;
+                    restoring = false; SetNotificationAccount(restoredApi,me); generation = connectionGeneration;
+                }
+                var api = notificationApi;
+                if (api == null) return;
+                long? after = notificationCursor;
+                var data = await Task.Run(() => api.Notifications(after));
+                if (IsDisposed || generation != connectionGeneration) return;
+                long cursor = Convert.ToInt64(data["cursor"]);
+                string summary = BackgroundState.Summary(data["events"]);
+                if (!String.IsNullOrEmpty(summary)) {
+                    tray.ShowBalloonTip(5000,"ZDNP Offline",summary,ToolTipIcon.Info);
+                }
+                notificationCursor = cursor;
+                BackgroundState.WriteCursor(notificationUser, cursor);
+            } catch (SessionExpiredException) {
+                if (!IsDisposed && generation == connectionGeneration) { DisconnectNotifications(); connectionLabel.Text = "Сесијата истече. Најави се повторно."; }
+            } catch {
+                // The same cursor is retried automatically after connectivity returns.
+            } finally { notificationBusy = false; }
         }
 
         private async Task RefreshBackup()
@@ -171,6 +299,8 @@ namespace ZdnpOfflineClient
             upload.Controls.Add(Row("Корисничко име", username));
             accountPassword.UseSystemPasswordChar = true;
             upload.Controls.Add(Row("Лозинка за системската сметка", accountPassword));
+            upload.Controls.Add(new FlowLayoutPanel { Width = 920, Height = 44, Controls = { connectButton, disconnectButton } });
+            upload.Controls.Add(connectionLabel);
             filePassword.UseSystemPasswordChar = true;
             upload.Controls.Add(Row("Лозинка за шифрираните датотеки", filePassword));
             uploadButton.Text = "Најави се и испрати";
@@ -440,6 +570,7 @@ namespace ZdnpOfflineClient
                 if (me.ContainsKey("mustChangePassword") && Convert.ToBoolean(me["mustChangePassword"]))
                     throw new InvalidOperationException("Прво смени ја почетната лозинка во главната апликација, потоа обиди се повторно.");
 
+                if (!notificationBusy && notificationApi == null) { try { restoring = false; SetNotificationAccount(api, me); } catch {} }
                 foreach (string path in selectedFiles)
                 {
                     try

@@ -66,6 +66,9 @@ if (-not $target -or -not $iconPath) {
   Write-Host "Desktop shortcut target and branded icon verified."
 }
 
+# Verify the actual installed desktop process before upgrading.
+& "../windows-background-smoke.ps1" -Exe $appExe -Title "e-PODNESOCI - Idrizovo"
+
 # Run setup over an existing installation without invoking its uninstaller.
 $sentinel = Join-Path $installPath "upgrade-preserve-test.txt"
 Set-Content -LiteralPath $sentinel -Value "preserve" -NoNewline
@@ -73,6 +76,13 @@ $upgrade = Start-Process -FilePath $installer.FullName -ArgumentList @("/VERYSIL
 if ($upgrade.ExitCode -ne 0) { throw "In-place setup failed ($($upgrade.ExitCode))." }
 if (!(Test-Path $appExe) -or (Get-Content -LiteralPath $sentinel -Raw) -ne "preserve") { throw "In-place setup failed to preserve existing installation." }
 if ((Get-ChildItem $installPath -Filter "unins*.exe").Count -ne 1) { throw "In-place setup registered a second uninstaller." }
+$backupRoot = Join-Path $env:ProgramFiles "ZDNP Upgrade Backups/Online"
+$verified = Get-ChildItem -LiteralPath $backupRoot -Directory | Sort-Object Name -Descending | Where-Object { Test-Path (Join-Path $_.FullName 'verified.txt') } | Select-Object -First 1
+if (-not $verified) { throw "Verified pre-upgrade backup missing." }
+$backupSentinel = Join-Path $verified.FullName 'application/upgrade-preserve-test.txt'
+if ((Get-FileHash $backupSentinel).Hash -ne (Get-FileHash $sentinel).Hash) { throw "Upgrade backup byte verification failed." }
+if ((Get-FileHash (Join-Path $verified.FullName 'application/zdnp_e_podnesoci.exe')).Hash -ne (Get-FileHash $appExe).Hash) { throw "Previous executable backup hash differs." }
+Write-Host "Verified pre-upgrade snapshot retained prior installer files."
 Remove-Item -LiteralPath $sentinel
 Write-Host "In-place setup smoke check passed; existing installation directory and sentinel retained."
 $uninstallProcess = Start-Process -FilePath $uninstaller -ArgumentList @("/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART") -Wait -PassThru
