@@ -436,7 +436,7 @@ test("source users submit structured requests and director sees every field", as
   assert.equal(invalidOther.status, 400, await invalidOther.text());
 });
 
-test("female unit and internal clinic have source-unit request permissions", async () => {
+test("female unit, clinic, social service and admission unit have source-unit request permissions", async () => {
   const store = makeStore();
   const adminCookie = await loginAsNgad(store);
 
@@ -464,6 +464,8 @@ test("female unit and internal clinic have source-unit request permissions", asy
   const newSourceUnits = [
     { role: "female_unit", username: "female.unit", label: "Женско одделение", recipient: "visitation" },
     { role: "internal_clinic", username: "internal.clinic", label: "Интерна амбуланта", recipient: "main_gate" },
+    { role: "social_service", username: "social.service", label: "Социјална служба", recipient: "main_gate" },
+    { role: "admission_unit", username: "admission.unit", label: "Приемно одделение", recipient: "visitation" },
   ];
   const payload = {
     requestType: "molba", otherRequestType: "", applicantName: "Applicant Test",
@@ -491,6 +493,10 @@ test("female unit and internal clinic have source-unit request permissions", asy
     const visible = directorRequests.find((request) => request.id === item.id);
     assert.ok(visible, `director can review ${item.role} requests`);
     assert.equal(visible.createdByRole, item.label);
+    const scoped = (await (await send(store, "/api/requests", { cookie: item.cookie })).json()).requests;
+    assert.deepEqual(scoped.map(row => row.id), [item.id]);
+    const filtered = (await (await send(store, "/api/requests?sourceRole=" + item.role, { cookie: director.cookie })).json()).requests;
+    assert.deepEqual(filtered.map(row => row.id), [item.id]);
     const decided = await send(store, `/api/requests/${item.id}/decision`, {
       method: "POST", cookie: director.cookie, body: { decision: "approve", note: "Одобрено" },
     });
@@ -505,10 +511,27 @@ test("female unit and internal clinic have source-unit request permissions", asy
     const response = await send(store, "/api/requests", { cookie });
     assert.equal(response.status, 200);
     const visible = (await response.json()).requests;
-    assert.equal(visible.length, 2, `${role} can see approved and forwarded requests from both new units`);
+    assert.equal(visible.length, newSourceUnits.length, `${role} can see approved and forwarded requests from every source unit`);
     assert.deepEqual(new Set(visible.map((request) => request.createdByRole)),
       new Set(newSourceUnits.map((unit) => unit.label)));
   }
+  const social = approvedIds.find(item => item.role === "social_service");
+  const old = new Date(Date.now() - 400 * 86400000).toISOString();
+  await send(store, `/api/requests/${social.id}/realize`, {
+    method: "POST", cookie: gate.cookie, body: {},
+  });
+  store.sql.exec("UPDATE requests SET created_at=?, updated_at=?, decided_at=?, forwarded_at=?, realized_at=? WHERE id=?", old, old, old, old, old, social.id);
+  store.sql.exec("UPDATE request_realizations SET realized_at=? WHERE request_id=?", old, social.id);
+  await store.alarm();
+  const profile = await (await send(store, "/api/profile", { cookie: social.cookie })).json();
+  assert.equal(profile.retentionDays, null);
+  assert.equal(profile.profile.stats.total, 1);
+  assert.equal(profile.profile.stats.realized, 1);
+  const analytics = await (await send(store, "/api/request-analytics", { cookie: director.cookie })).json();
+  assert.equal(analytics.requestRetention, "permanent");
+  assert.equal(analytics.users.find(user => user.role === "social_service").stats.realized, 1);
+  const archived = (await (await send(store, "/api/requests?sourceRole=social_service", { cookie: director.cookie })).json()).requests[0];
+  assert.equal(archived.realizations[0].realizedAt, old);
 });
 
 test("duplicate usernames return HTTP 409 and do not escape the Worker error handler", async () => {
@@ -880,7 +903,7 @@ test("chat attachment limit accepts exactly 10 MiB and rejects larger or empty f
   assert.equal(overLimit.status, 413, "attachments larger than 10 MiB are rejected");
 });
 
-test("retention removes completed operational records and chat content after 30 days", async () => {
+test("permanent request and realization archive survives maintenance; chat and visits expire after 30 days", async () => {
   const store = makeStore();
   const now = Date.now();
   const iso = (daysAgo) => new Date(now - daysAgo * 86400000).toISOString();
@@ -918,6 +941,15 @@ test("retention removes completed operational records and chat content after 30 
 
   store.sql.exec("INSERT INTO requests(id,request_number,created_by,title,body,status,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)",
     "request-pending", "EP-PENDING", "user-a", "Unresolved", "Content", "pending_director", iso(40), iso(40));
+  for (const [id, status, realized] of [
+    ["request-rejected", "rejected", null], ["request-approved", "approved", null],
+    ["request-realized", "forwarded", iso(500)],
+  ]) {
+    store.sql.exec("INSERT INTO requests(id,request_number,created_by,title,body,status,created_at,updated_at,realized_at) VALUES(?,?,?,?,?,?,?,?,?)",
+      id, id, "user-a", "Archive Test", "Retained body", status, iso(730), iso(500), realized);
+  }
+  store.sql.exec("INSERT INTO request_realizations(request_id,role,actor_id,actor_name,realized_at) VALUES(?,?,?,?,?)",
+    "request-realized", "main_gate", "test-gate", "Test Gate", iso(500));
   const visitDate = days => iso(days).slice(0,10);
   for (const [id, date] of [["old-visit", visitDate(32)], ["new-visit", visitDate(2)], ["future-visit", visitDate(-60)]]) {
     store.sql.exec("INSERT INTO visits(id,visit_date,visit_type,updated_by,updated_by_name,updated_at) VALUES(?,?,?,?,?,?)",
@@ -928,7 +960,15 @@ test("retention removes completed operational records and chat content after 30 
   await store.alarm();
 
   const requestIds = store.sql.exec("SELECT id FROM requests").toArray().map((row) => row.id);
-  assert.deepEqual(requestIds.sort(), ["request-pending", "request-recent"]);
+  assert.deepEqual(requestIds.sort(), ["request-approved", "request-old", "request-pending", "request-realized", "request-recent", "request-rejected"]);
+  const adminCookie = await loginAsNgad(store);
+  const archived = (await (await send(store, "/api/requests?q=Archive%20Test", { cookie: adminCookie })).json()).requests;
+  assert.equal(archived.length, 3);
+  assert.ok(archived.every(row => row.body === "Retained body"));
+  assert.equal(archived.find(row => row.id === "request-realized").realizations[0].actorName, "Test Gate");
+  const olderRange = (await (await send(store, "/api/requests?to=" + iso(365).slice(0,10), { cookie: adminCookie })).json()).requests;
+  assert.equal(olderRange.length, 3);
+  assert.equal((await (await send(store, "/api/health")).json()).requestRetention, "permanent");
   for (const table of ["visits","visit_bookings"]) assert.deepEqual(store.sql.exec("SELECT id FROM " + table + " ORDER BY id").toArray().map(r=>r.id), ["future-visit","new-visit"]);
   const groupMessages = store.sql.exec(
     "SELECT id FROM chat_messages WHERE conversation_id='group-retained'",

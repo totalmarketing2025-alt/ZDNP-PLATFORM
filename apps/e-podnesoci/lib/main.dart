@@ -19,6 +19,8 @@ const roles = <String, String>{
   'semi_open_unit': 'Полуотворено одделение',
   'female_unit': 'Женско одделение',
   'internal_clinic': 'Интерна амбуланта',
+  'social_service': 'Социјална служба',
+  'admission_unit': 'Приемно одделение',
   'main_gate': 'Главна капија',
   'visitation': 'Посетувална',
   'prison_police': 'Затворска полиција',
@@ -53,7 +55,7 @@ String? normalizeInstitutionSector(Object? raw) {
   if (lower.contains('затвор') || lower.contains('зграда') || lower == 'closed_unit') return institutionSectorChoices[0];
   return value;
 }
-const sourceRoles = {'closed_unit', 'open_unit', 'semi_open_unit', 'female_unit', 'internal_clinic'};
+const sourceRoles = {'closed_unit', 'open_unit', 'semi_open_unit', 'female_unit', 'internal_clinic', 'social_service', 'admission_unit'};
 const receiverRoles = {'main_gate', 'visitation'};
 const observerRoles = {'prison_police', 'resocialization'};
 const requestStatsLabels = <String, String>{
@@ -386,6 +388,7 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
   bool updatingLanVisualMode = false;
   bool refreshingLanVisualMode = false;
   String selectedRequestStatus = 'all';
+  int displayedRequestLimit = 100;
   DateTimeRange? requestPeriod;
   Map<String, dynamic>? profileData;
   List<dynamic>? analytics;
@@ -639,6 +642,7 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
     if (mounted) {
       setState(() {
         searchingRequests = true;
+        displayedRequestLimit = 100;
         requestSearchError = null;
       });
     }
@@ -1587,7 +1591,7 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
                   if (admin) userDirectory(),
                   const Padding(
                     padding: EdgeInsets.only(bottom: 10),
-                    child: Text('Завршените поднесоци се чуваат 30 дена; активните остануваат до обработка.'),
+                    child: Text('Молбите, барањата и поднесоците се чуваат трајно, без автоматско бришење.'),
                   ),
                   requestSearchPanel(),
                   sectorRequestStatusPanel(),
@@ -1616,8 +1620,14 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
                       ),
                     )
                   else
-                    ...visibleRequests.map((raw) =>
+                    ...visibleRequests.take(displayedRequestLimit).map((raw) =>
                         requestCard(Map<String, dynamic>.from(raw as Map))),
+                  if (requestCountForStatus > displayedRequestLimit)
+                    Center(child: OutlinedButton.icon(
+                      onPressed: () => setState(() => displayedRequestLimit += 100),
+                      icon: const Icon(Icons.expand_more),
+                      label: Text('Прикажи уште · $displayedRequestLimit од $requestCountForStatus'),
+                    )),
                   const IWorksAttribution(),
                 ],
               ],
@@ -1893,13 +1903,10 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
                   labelText: 'Потекло на поднесокот',
                   border: OutlineInputBorder(),
                 ),
-                items: const [
-                  DropdownMenuItem(value: 'all', child: Text('Сите одделенија')),
-                  DropdownMenuItem(value: 'closed_unit', child: Text('Зграда (затворено)')),
-                  DropdownMenuItem(value: 'open_unit', child: Text('Отворено одделение')),
-                  DropdownMenuItem(value: 'semi_open_unit', child: Text('Полуотворено одделение')),
-                  DropdownMenuItem(value: 'female_unit', child: Text('Женско одделение')),
-                  DropdownMenuItem(value: 'internal_clinic', child: Text('Интерна амбуланта')),
+                items: [
+                  const DropdownMenuItem(value: 'all', child: Text('Сите одделенија')),
+                  ...roles.entries.where((entry) => sourceRoles.contains(entry.key)).map((entry) =>
+                    DropdownMenuItem(value: entry.key, child: Text(entry.value))),
                 ],
                 onChanged: (value) {
                   if (value == null) return;
@@ -1968,7 +1975,7 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
               children: labels.entries.map((entry) => ChoiceChip(
                 label: Text('${entry.value} (${counts[entry.key]})'),
                 selected: selectedRequestStatus == entry.key,
-                onSelected: (_) => setState(() => selectedRequestStatus = entry.key),
+                onSelected: (_) => setState(() { selectedRequestStatus = entry.key; displayedRequestLimit = 100; }),
               )).toList(),
             ),
           ],

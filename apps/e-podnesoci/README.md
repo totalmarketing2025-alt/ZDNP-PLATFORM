@@ -43,7 +43,7 @@ The app uses the Worker's existing `sid` session cookie. Its value is stored in 
 ## Windows operational upgrade (0.2.0)
 - Visible dashboard, calendar, conversation list, open thread and import history refresh every five seconds; each offers manual refresh. Polling is suspended for covered routes and does not reset text inputs.
 - Visits have 16 tables per group and 16 separate free-viewing entries per day. Rosters and PDF print/export include the authenticated scheduling user. Editing preserves the original scheduler and records the editor separately. Older records can only reflect the name recorded by the previous version; no historical user identity is invented.
-- Chat messages and attachments are visible for 30 days; older pages can be loaded in the thread. Completed rejected/forwarded requests expire 30 days after the last update. Pending and approved-but-not-forwarded requests are protected from deletion. Visits expire 30 days after the visit date, not booking creation. Accounts, settings and audit records are retained; this is not a records-archive management module.
+- Chat messages and attachments are visible for 30 days; older pages can be loaded in the thread. All requests and realization confirmations are retained indefinitely as of 0.3.1. Visits expire 30 days after the visit date, not booking creation. Accounts, settings and audit records are retained; this is not a records-archive management module.
 - Select encrypted offline files through the native system file chooser before entering the file passphrase. The server keeps an opaque offline import ID receipt even after operational data expires, preventing reimport duplicates.
 - Daily Online recovery checkpoint: 17:30 Europe/Skopje, including daylight saving. NGAD can see the latest successful day. It uses Cloudflare SQLite Durable Object PITR, including KV attachments, within Cloudflare's 30-day recovery window. A checkpoint is **not an independent exported/offsite backup**. No automatic restore endpoint is exposed. Deployment requires the updated Worker and cron trigger; use authorized Cloudflare recovery procedures and test restores against non-production data. Previously expired data cannot be reconstructed.
 
@@ -52,7 +52,7 @@ The app uses the Worker's existing `sid` session cookie. Its value is stored in 
 - Profiles aggregate each account's retained requests across types and statuses,
   including approved/forwarded and realized/awaiting realization. Director and
   NGAD can view user/department analytics and export or print PDF. Counts are
-  not lifetime totals after operational retention.
+  cumulative for the retained archive; previously deleted data is not reconstructed.
 - Director can view all request statuses, search content, ID, creator, department
   and filter by creation period (Skopje calendar days), with larger request text.
 - Prison police and resocialization accounts are read-only for all departments'
@@ -70,3 +70,7 @@ The app uses the Worker's existing `sid` session cookie. Its value is stored in 
   exports before upgrade. The offline installer keeps its independent AppId
   and same-user local data directory. CI checks repeat installation and sentinel
   preservation; it does not replace interactive Windows acceptance testing.
+
+## 0.3.1 permanent archive
+
+Social service and admission unit are source roles with the same submission, import, forwarding and department-scope rights as existing source units. All request statuses and realization history are retained indefinitely; chats, visits and recovery points keep the existing 30-day retention. Previously deleted server records are not restored by this change. The list displays requests in increments of 100 while all records remain searchable. Upgrade over the existing installation.
