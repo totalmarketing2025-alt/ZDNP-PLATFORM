@@ -223,6 +223,8 @@ class _EPodnesociAppState extends State<EPodnesociApp> {
         localizationsDelegates: const [
           GlobalMaterialLocalizations.delegate,
           flutter_localizations.GlobalWidgetsLocalizations.delegate,
+          // Keep the SDK delegate for the existing Flutter/localizations setup.
+          // ignore: deprecated_member_use
           flutter_localizations.GlobalCupertinoLocalizations.delegate,
         ],
         debugShowCheckedModeBanner: false,
