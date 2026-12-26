@@ -366,6 +366,11 @@ nav a:focus-visible,.language-switch button:focus-visible,.menu-toggle:focus-vis
 <section class="news-section" id="vesti" aria-labelledby="news-title">
 <div class="container">
 <div class="section-head"><div class="section-kicker" data-i18n="214">Актуелности</div><h2 id="news-title" data-i18n="215">Вести и новости</h2><p data-i18n="216">Новости и известувања од граѓанската платформа „Нов почеток“ – Скопје.</p></div>
+<article class="news-card" id="news-christmas-2026" style="margin-bottom:20px;scroll-margin-top:110px">
+<div class="news-card-side"><span class="news-category" data-i18n="278">Соопштение до јавноста</span><time class="news-date" datetime="2026-12-26">26.12.2026</time></div>
+<div class="news-card-copy"><h3 data-i18n="279">Божиќ – празник на надежта, хуманоста и новите почетоци</h3><p data-i18n="280">По повод божиќните празници, Платформата „Нов почеток“ – Скопје упатува искрени честитки до сите граѓани кои го прославуваат Божиќ според грегоријанскиот календар.</p>
+<div class="apparel-actions"><a href="/vesti/bozik-2026.html" data-christmas-read class="news-share-button apparel-link" data-i18n="271">Отвори ја веста</a><a class="news-share-button apparel-link" data-christmas-facebook href="https://www.facebook.com/sharer/sharer.php?u=https%3A%2F%2Fzdnp.org%2Fvesti%2Fbozik-2026.html" target="_blank" rel="noopener noreferrer" data-i18n="272">Сподели на Facebook</a></div>
+<div class="apparel-languages"><a href="/vesti/bozik-2026.html" hreflang="mk" lang="mk">Македонски</a> · <a href="/vesti/krishtlindjet-2026.html" hreflang="sq" lang="sq">Shqip</a> · <a href="/vesti/christmas-2026.html" hreflang="en" lang="en">English</a></div></div></article>
 <article class="news-card" id="news-idrizovo-seventh-wing">
 <div class="news-card-side"><span class="news-category" data-i18n="273">Актуелности од казнено-поправните установи</span><time class="news-date" datetime="2026-12-21">21.12.2026</time></div>
 <div class="news-card-copy"><h3 data-i18n="274">Повторно отворено седмото крило во затвореното одделение на КПД Идризово</h3>
@@ -690,6 +695,9 @@ i18nTexts["274"]=["Повторно отворено седмото крило �
 i18nTexts["275"]=["Според потврдени информации со кои располага платформата, на 20 декември 2026 година повторно е ставено во функција седмото крило во затвореното одделение на Казнено-поправниот дом Идризово, кое беше опожарено за време на претходниот бунт на затворениците.","Sipas informacioneve të konfirmuara që disponon platforma, më 20 dhjetor 2026 u rikthye në funksion krahu i shtatë i repartit të mbyllur të Burgut të Idrizovës, i cili ishte përfshirë nga zjarri gjatë revoltës së mëparshme të të burgosurve."];
 i18nTexts["276"]=["Со повторното отворање на крилото започнато е и сместување на затворени лица во неговите простории.","Me rihapjen e krahut ka filluar edhe vendosja e personave të burgosur në ambientet e tij."];
 i18nTexts["277"]=["Платформата „Нов почеток – Скопје“ ќе продолжи да ја следи состојбата во казнено-поправните установи, со особен акцент на условите за сместување, безбедноста и почитувањето на правата на затворените лица.","Platforma “Fillim i Ri – Shkup” do të vazhdojë ta ndjekë gjendjen në institucionet ndëshkuese-korrektuese, me vëmendje të veçantë ndaj kushteve të akomodimit, sigurisë dhe respektimit të të drejtave të personave të burgosur."];
+i18nTexts["278"]=["Соопштение до јавноста","Njoftim për publikun"];
+i18nTexts["279"]=["Божиќ – празник на надежта, хуманоста и новите почетоци","Krishtlindjet – festë e shpresës, humanizmit dhe fillimeve të reja"];
+i18nTexts["280"]=["По повод божиќните празници, Платформата „Нов почеток“ – Скопје упатува искрени честитки до сите граѓани кои го прославуваат Божиќ според грегоријанскиот календар.","Me rastin e festave të Krishtlindjeve, Platforma “Fillim i Ri” – Shkup u përcjell urime të sinqerta të gjithë qytetarëve që i festojnë Krishtlindjet sipas kalendarit gregorian."];
 window.criteriaSq = ["Marrja e përgjegjësisë", "Sjellja dhe respektimi i rregullave", "Pjesëmarrja në programe risocializimi", "Arsimi dhe zhvillimi personal", "Zanati dhe aftësimi profesional", "Shprehitë e punës dhe përgjegjësia", "Komunikimi dhe zgjidhja e konflikteve", "Stabiliteti personal dhe shprehitë e shëndetshme", "Përgjegjësia ndaj familjes dhe shoqërisë", "Plani për jetën pas lirimit"];
 window.messagesSq = ["Nevojitet mbështetje e shtuar dhe plan individual.", "Përparim fillestar ose i pjesshëm.", "Përparim i mirë sipas kritereve ilustruese.", "Shkallë e lartë përparimi.", "Shkallë shumë e lartë përparimi sipas modelit ilustrues."];
 window.currentLang='mk';
@@ -700,6 +708,8 @@ function setLanguage(lang){
   for(const el of document.querySelectorAll('[data-i18n]')){
     const entry=i18nTexts[el.dataset.i18n];if(entry)el.textContent=entry[window.currentLang==='sq'?1:0];
   }
+  const christmasRead=document.querySelector('[data-christmas-read]');
+  if(christmasRead){const path=window.currentLang==='sq'?'/vesti/krishtlindjet-2026.html':'/vesti/bozik-2026.html';christmasRead.href=path;document.querySelector('[data-christmas-facebook]').href='https://www.facebook.com/sharer/sharer.php?u='+encodeURIComponent('https://zdnp.org'+path);}
   const wingRead=document.querySelector('[data-wing-read]');
   if(wingRead){const path=window.currentLang==='sq'?'/vesti/idrizove-krahu-i-shtate.html':'/vesti/idrizovo-sedmo-krilo.html';wingRead.href=path;document.querySelector('[data-wing-facebook]').href='https://www.facebook.com/sharer/sharer.php?u='+encodeURIComponent('https://zdnp.org'+path);}
   const apparelRead=document.querySelector('[data-apparel-read]');
