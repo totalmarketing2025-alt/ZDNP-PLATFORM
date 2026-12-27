@@ -204,10 +204,10 @@
 @media(max-width:450px){.membership-map text{font-size:14px}.membership-map .map-count{font-size:18px}.membership-region-top{font-size:.88rem}}
 
 /* Membership registration — scoped to the public form. */
-#membership-registration.membership-registration-card{display:grid;grid-template-columns:minmax(245px,.36fr) minmax(0,1fr);margin-top:24px;padding:0;overflow:hidden;min-width:0}
+#membership-registration.membership-registration-card{display:grid;grid-template-columns:minmax(270px,.44fr) minmax(0,1fr);margin-top:24px;padding:0;overflow:hidden;min-width:0;scroll-margin-top:125px}
 #membership-registration .membership-registration-intro{background:linear-gradient(150deg,#0d4268,#082d4b);color:#e9f1f8;padding:clamp(26px,3.4vw,44px);display:flex;flex-direction:column;justify-content:center;align-items:flex-start}
 #membership-registration .membership-registration-intro::before{content:"";display:block;width:42px;height:3px;background:var(--gold);border-radius:3px;margin-bottom:20px}
-#membership-registration .membership-registration-intro h3{color:#fff;font-size:clamp(1.65rem,2.8vw,2.35rem);line-height:1.16;letter-spacing:-.035em;margin:0 0 14px}
+#membership-registration .membership-registration-intro h3{color:#fff;font-size:clamp(1.55rem,2.25vw,1.95rem);line-height:1.18;letter-spacing:-.025em;margin:0 0 14px;min-width:0;max-width:100%;overflow-wrap:anywhere}
 #membership-registration .membership-registration-intro p{margin:0;font-size:1rem;line-height:1.65;color:#dbe7f1;max-width:32ch}
 #membershipRegisterForm{padding:clamp(24px,3.2vw,42px);min-width:0;margin:0;background:#fff}
 #membership-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px 20px;border:0;padding:0;margin:0;min-width:0}
@@ -229,7 +229,7 @@
 #membership-register-status:empty{display:none}
 #membership-register-status[data-state="success"]{background:#eaf6ef;color:#155c38}
 #membership-register-status[data-state="error"]{background:#fff0ef;color:#a23730}
-@media(max-width:800px){#membership-registration.membership-registration-card{grid-template-columns:minmax(0,1fr)}#membership-registration .membership-registration-intro{padding:26px 28px}#membership-registration .membership-registration-intro p{max-width:none}#membership-register-status{font-size:.9rem}}
+@media(max-width:800px){#membership-registration.membership-registration-card{grid-template-columns:minmax(0,1fr);scroll-margin-top:100px}#membership-registration .membership-registration-intro{padding:26px 28px}#membership-registration .membership-registration-intro p{max-width:none}#membership-register-status{font-size:.9rem}}
 @media(max-width:580px){#membership-fields{grid-template-columns:minmax(0,1fr);gap:15px}#membershipRegisterForm{padding:20px}#membership-registration .membership-registration-intro{padding:23px 20px}#membership-registration .membership-registration-intro::before{margin-bottom:13px}#membership-fields .membership-actions{align-items:stretch;flex-direction:column}#membership-submit{width:100%;min-height:51px}#membership-fields .membership-consent{padding:13px;font-size:.85rem}}
 @media(max-width:360px){#membershipRegisterForm{padding:16px}#membership-registration .membership-registration-intro{padding:21px 16px}}
 .news-section{background:#f5f8fb;border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
