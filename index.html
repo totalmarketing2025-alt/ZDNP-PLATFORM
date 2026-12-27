@@ -366,6 +366,11 @@ nav a:focus-visible,.language-switch button:focus-visible,.menu-toggle:focus-vis
 <section class="news-section" id="vesti" aria-labelledby="news-title">
 <div class="container">
 <div class="section-head"><div class="section-kicker" data-i18n="214">Актуелности</div><h2 id="news-title" data-i18n="215">Вести и новости</h2><p data-i18n="216">Новости и известувања од граѓанската платформа „Нов почеток“ – Скопје.</p></div>
+<article class="news-card" id="news-idrizovo-donation" style="margin-bottom:20px;scroll-margin-top:110px">
+<div class="news-card-side"><span class="news-category" data-i18n="281">Хуманитарни активности</span><time class="news-date" datetime="2026-12-27">27.12.2026</time></div>
+<div class="news-card-copy"><h3 data-i18n="282">„Нов почеток“ со донација на 80 парчиња облека во КПД Идризово</h3><p data-i18n="283">На 27 декември 2026 година, во КПД Идризово беа поделени 50 зимски капи, 10 блузони и 20 маички, донација од Платформата „Нов почеток – Скопје“.</p>
+<div class="apparel-actions"><a href="/vesti/donacija-idrizovo-27-12-2026.html" data-donation-read class="news-share-button apparel-link" data-i18n="271">Отвори ја веста</a><a class="news-share-button apparel-link" data-donation-facebook href="https://www.facebook.com/sharer/sharer.php?u=https%3A%2F%2Fzdnp.org%2Fvesti%2Fdonacija-idrizovo-27-12-2026.html" target="_blank" rel="noopener noreferrer" data-i18n="272">Сподели на Facebook</a></div>
+<div class="apparel-languages"><a hreflang="mk" lang="mk" href="/vesti/donacija-idrizovo-27-12-2026.html">Македонски</a> · <a hreflang="sq" lang="sq" href="/vesti/donacion-idrizove-27-12-2026.html">Shqip</a> · <a hreflang="en" lang="en" href="/vesti/idrizovo-donation-27-12-2026.html">English</a></div></div></article>
 <article class="news-card" id="news-christmas-2026" style="margin-bottom:20px;scroll-margin-top:110px">
 <div class="news-card-side"><span class="news-category" data-i18n="278">Соопштение до јавноста</span><time class="news-date" datetime="2026-12-26">26.12.2026</time></div>
 <div class="news-card-copy"><h3 data-i18n="279">Божиќ – празник на надежта, хуманоста и новите почетоци</h3><p data-i18n="280">По повод божиќните празници, Платформата „Нов почеток“ – Скопје упатува искрени честитки до сите граѓани кои го прославуваат Божиќ според грегоријанскиот календар.</p>
@@ -698,6 +703,9 @@ i18nTexts["277"]=["Платформата „Нов почеток – Скоп�
 i18nTexts["278"]=["Соопштение до јавноста","Njoftim për publikun"];
 i18nTexts["279"]=["Божиќ – празник на надежта, хуманоста и новите почетоци","Krishtlindjet – festë e shpresës, humanizmit dhe fillimeve të reja"];
 i18nTexts["280"]=["По повод божиќните празници, Платформата „Нов почеток“ – Скопје упатува искрени честитки до сите граѓани кои го прославуваат Божиќ според грегоријанскиот календар.","Me rastin e festave të Krishtlindjeve, Platforma “Fillim i Ri” – Shkup u përcjell urime të sinqerta të gjithë qytetarëve që i festojnë Krishtlindjet sipas kalendarit gregorian."];
+i18nTexts["281"]=["Хуманитарни активности","Aktivitete humanitare"];
+i18nTexts["282"]=["„Нов почеток“ со донација на 80 парчиња облека во КПД Идризово","“Fillim i Ri” dhuron 80 artikuj veshjesh në Burgun e Idrizovës"];
+i18nTexts["283"]=["На 27 декември 2026 година, во КПД Идризово беа поделени 50 зимски капи, 10 блузони и 20 маички, донација од Платформата „Нов почеток – Скопје“.","Më 27 dhjetor 2026, në Burgun e Idrizovës u shpërndanë 50 kapela dimërore, 10 bluza me mëngë të gjata dhe 20 bluza me mëngë të shkurtra, donacion nga Platforma “Fillim i Ri – Shkup”."];
 window.criteriaSq = ["Marrja e përgjegjësisë", "Sjellja dhe respektimi i rregullave", "Pjesëmarrja në programe risocializimi", "Arsimi dhe zhvillimi personal", "Zanati dhe aftësimi profesional", "Shprehitë e punës dhe përgjegjësia", "Komunikimi dhe zgjidhja e konflikteve", "Stabiliteti personal dhe shprehitë e shëndetshme", "Përgjegjësia ndaj familjes dhe shoqërisë", "Plani për jetën pas lirimit"];
 window.messagesSq = ["Nevojitet mbështetje e shtuar dhe plan individual.", "Përparim fillestar ose i pjesshëm.", "Përparim i mirë sipas kritereve ilustruese.", "Shkallë e lartë përparimi.", "Shkallë shumë e lartë përparimi sipas modelit ilustrues."];
 window.currentLang='mk';
@@ -708,6 +716,8 @@ function setLanguage(lang){
   for(const el of document.querySelectorAll('[data-i18n]')){
     const entry=i18nTexts[el.dataset.i18n];if(entry)el.textContent=entry[window.currentLang==='sq'?1:0];
   }
+  const donationRead=document.querySelector('[data-donation-read]');
+  if(donationRead){const path=window.currentLang==='sq'?'/vesti/donacion-idrizove-27-12-2026.html':'/vesti/donacija-idrizovo-27-12-2026.html';donationRead.href=path;document.querySelector('[data-donation-facebook]').href='https://www.facebook.com/sharer/sharer.php?u='+encodeURIComponent('https://zdnp.org'+path);}
   const christmasRead=document.querySelector('[data-christmas-read]');
   if(christmasRead){const path=window.currentLang==='sq'?'/vesti/krishtlindjet-2026.html':'/vesti/bozik-2026.html';christmasRead.href=path;document.querySelector('[data-christmas-facebook]').href='https://www.facebook.com/sharer/sharer.php?u='+encodeURIComponent('https://zdnp.org'+path);}
   const wingRead=document.querySelector('[data-wing-read]');
