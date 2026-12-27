@@ -4,31 +4,33 @@ on:
     branches: [main]
     paths: ['index.html', 'zatvori/**', 'burgjet/**', 'vesti/**', 'sitemap.xml', '.github/workflows/indexnow.yml']
   workflow_dispatch:
-permissions: {}
+permissions:
+  contents: read
 jobs:
   notify:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Verify deployment and notify participating engines
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /sitemap.xml
+            /a84da931c57f4eb5a8cf318fc0329bb4.txt
+      - name: Notify participating engines from the published repository
         shell: python
         run: |
           import json, time, urllib.request as http, xml.etree.ElementTree as ET
           from urllib.parse import urlsplit
           key = "a84da931c57f4eb5a8cf318fc0329bb4"
           base = "https://zdnp.org/"
-          for attempt in range(12):
-              try:
-                  if http.urlopen(base + key + ".txt", timeout=10).read().strip() == key.encode():
-                      break
-              except OSError as error:
-                  print(error)
-              time.sleep(10)
-          else:
-              raise SystemExit("Public verification key unavailable")
-          root = ET.fromstring(http.urlopen(base + "sitemap.xml", timeout=15).read())
+          from pathlib import Path
+          assert Path(key+".txt").read_text().strip() == key
+          root = ET.parse("sitemap.xml").getroot()
           urls = sorted({e.text for e in root.findall("{*}url/{*}loc") if e.text and e.text.startswith(base) and not urlsplit(e.text).query and (e.text in (base, base+"zatvori/", base+"burgjet/") or e.text.startswith(base+"vesti/"))})
           assert 0 < len(urls) <= 10000
+          time.sleep(25)
           data = json.dumps(dict(host="zdnp.org", key=key, urlList=urls)).encode()
           req = http.Request("https://api.indexnow.org/indexnow", data=data, headers={"Content-Type":"application/json"})
           with http.urlopen(req, timeout=30) as response:
