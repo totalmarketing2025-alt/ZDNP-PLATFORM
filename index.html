@@ -372,7 +372,7 @@ nav a:focus-visible,.language-switch button:focus-visible,.menu-toggle:focus-vis
 <label><span data-i18n="304">Возраст (над 18 години)</span><input name="age" type="number" min="19" max="120" step="1" required></label>
 <label><span data-i18n="305">Регион на живеење</span><select name="region" required><option value="" data-i18n="306">Избери</option><option value="north" data-i18n="307">Северен (со Скопје)</option><option value="south" data-i18n="308">Јужен</option><option value="west" data-i18n="309">Западен</option><option value="east" data-i18n="310">Источен</option></select></label>
 <label><span data-i18n="311">Од каде слушнавте за платформата?</span><select name="referral" required><option value="" data-i18n="306">Избери</option><option value="social" data-i18n="312">Социјални мрежи</option><option value="website" data-i18n="313">Веб-страница</option><option value="friend" data-i18n="314">Пријател или член</option><option value="media" data-i18n="315">Медиуми</option><option value="event" data-i18n="316">Настан</option><option value="other" data-i18n="317">Друго</option></select></label>
-<label style="grid-column:1/-1;display:flex;gap:10px;align-items:flex-start"><input type="checkbox" name="consent" required style="width:auto;flex:none;margin-top:4px"><span data-i18n="318">Се согласувам податоците да се чуваат за евиденција на членството. Имињата не се објавуваат; пристап имаат само овластени администратори. За исправка или бришење: zdnp.mk@gmail.com.</span></label>
+<label style="grid-column:1/-1;display:flex;gap:10px;align-items:flex-start"><input type="checkbox" name="consent" required style="width:auto;flex:none;margin-top:4px"><span data-i18n="318">Се согласувам Платформата „Нов почеток – Скопје“ да ги обработува наведените податоци за евиденција на членството додека трае членството. Податоците не се објавуваат; пристап имаат само овластени администратори. За исправка, повлекување на согласноста или бришење: zdnp.mk@gmail.com.</span></label>
 <div id="membership-turnstile" style="grid-column:1/-1"></div>
 <button class="btn btn-primary" type="submit" id="membership-submit" disabled><span data-i18n="319">Зачлени се</span></button>
 </fieldset><p id="membership-register-status" role="status" aria-live="polite" data-i18n="320">Формата ќе биде активна по конфигурирање на безбедното зачленување.</p></form></div></div></section>
@@ -737,7 +737,7 @@ i18nTexts["314"]=["Пријател или член","Mik ose anëtar"];
 i18nTexts["315"]=["Медиуми","Media"];
 i18nTexts["316"]=["Настан","Ngjarje"];
 i18nTexts["317"]=["Друго","Tjetër"];
-i18nTexts["318"]=["Се согласувам податоците да се чуваат за евиденција на членството. Имињата не се објавуваат; пристап имаат само овластени администратори. За исправка или бришење: zdnp.mk@gmail.com.","Pranoj që të dhënat të ruhen për evidencën e anëtarësisë. Emrat nuk publikohen; qasje kanë vetëm administratorët e autorizuar. Për korrigjim ose fshirje: zdnp.mk@gmail.com."];
+i18nTexts["318"]=["Се согласувам Платформата „Нов почеток – Скопје“ да ги обработува наведените податоци за евиденција на членството додека трае членството. Податоците не се објавуваат; пристап имаат само овластени администратори. За исправка, повлекување на согласноста или бришење: zdnp.mk@gmail.com.","Pranoj që Platforma “Fillim i Ri – Shkup” t’i përpunojë të dhënat e dhëna për evidencën e anëtarësisë për aq kohë sa zgjat anëtarësia. Të dhënat nuk publikohen; qasje kanë vetëm administratorët e autorizuar. Për korrigjim, tërheqje të pëlqimit ose fshirje: zdnp.mk@gmail.com."];
 i18nTexts["319"]=["Зачлени се","Anëtarësohu"];
 i18nTexts["320"]=["Формата ќе биде активна по конфигурирање на безбедното зачленување.","Formulari do të aktivizohet pas konfigurimit të anëtarësimit të sigurt."];
 window.criteriaSq = ["Marrja e përgjegjësisë", "Sjellja dhe respektimi i rregullave", "Pjesëmarrja në programe risocializimi", "Arsimi dhe zhvillimi personal", "Zanati dhe aftësimi profesional", "Shprehitë e punës dhe përgjegjësia", "Komunikimi dhe zgjidhja e konflikteve", "Stabiliteti personal dhe shprehitë e shëndetshme", "Përgjegjësia ndaj familjes dhe shoqërisë", "Plani për jetën pas lirimit"];
@@ -887,7 +887,7 @@ setLanguage(preferred);
    const label=root.querySelector('[data-membership-map-label="'+region+'"]');label.nextElementSibling.textContent=fmt(n);
    const shape=root.querySelector('svg [data-region="'+region+'"]');shape.querySelector('title').textContent=translations[window.currentLang==='sq'?'sq':'mk'][region]+' — '+fmt(n);
   });
-  i18nTexts['211']=['Податоците се однесуваат исклучиво на членови на платформата „Нов почеток – Скопје“. Бројките се ажурираат онлајн.','Të dhënat u referohen vetëm anëtarëve të platformës “Fillim i Ri – Shkup”. Numrat përditësohen online.'];
+  i18nTexts['211']=['Прикажани се претходно внесените збирни бројки и новите активни онлајн регистрации. Бројките се ажурираат онлајн.','Paraqiten shifrat e përgjithshme të regjistruara më parë dhe regjistrimet e reja aktive online. Numrat përditësohen online.'];
   root.querySelector('.membership-footnote').textContent=i18nTexts['211'][window.currentLang==='sq'?1:0];
   window.zdnpMembershipLanguage(window.currentLang);
  };
