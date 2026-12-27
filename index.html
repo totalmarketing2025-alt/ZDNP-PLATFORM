@@ -362,7 +362,20 @@ nav a:focus-visible,.language-switch button:focus-visible,.menu-toggle:focus-vis
 <button type="button" class="membership-region" data-region="west" aria-pressed="false" style="--region-color:#7561a8;--region-share:19.41%"><span class="membership-region-top"><span class="membership-region-name"><span class="membership-dot"></span><span data-i18n="209">Западен регион</span></span><span class="membership-region-value">702</span></span><span class="membership-progress"><span></span></span><span class="membership-region-percent">19,4%</span></button>
 <button type="button" class="membership-region" data-region="south" aria-pressed="false" style="--region-color:#c38b2b;--region-share:18.55%"><span class="membership-region-top"><span class="membership-region-name"><span class="membership-dot"></span><span data-i18n="210">Јужен регион</span></span><span class="membership-region-value">671</span></span><span class="membership-progress"><span></span></span><span class="membership-region-percent">18,6%</span></button>
 </div><p class="membership-footnote" data-i18n="211">Податоците се однесуваат исклучиво на членови на платформата „Нов почеток – Скопје“, заклучно со 27.12.2026 година.</p>
-</div></div></div></section>
+</div></div><div id="membership-registration" class="membership-summary" style="margin-top:24px">
+<h3 data-i18n="300">Зачлени се во платформата</h3>
+<form id="membershipRegisterForm" style="display:grid;gap:12px;margin-top:16px">
+<fieldset id="membership-fields" disabled style="border:0;padding:0;margin:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:12px">
+<label><span data-i18n="301">Име</span><input name="first_name" required maxlength="80" autocomplete="given-name"></label>
+<label><span data-i18n="302">Презиме</span><input name="last_name" required maxlength="80" autocomplete="family-name"></label>
+<label><span data-i18n="303">Град</span><input name="city" required maxlength="100" autocomplete="address-level2"></label>
+<label><span data-i18n="304">Возраст (над 18 години)</span><input name="age" type="number" min="19" max="120" step="1" required></label>
+<label><span data-i18n="305">Регион на живеење</span><select name="region" required><option value="" data-i18n="306">Избери</option><option value="north" data-i18n="307">Северен (со Скопје)</option><option value="south" data-i18n="308">Јужен</option><option value="west" data-i18n="309">Западен</option><option value="east" data-i18n="310">Источен</option></select></label>
+<label><span data-i18n="311">Од каде слушнавте за платформата?</span><select name="referral" required><option value="" data-i18n="306">Избери</option><option value="social" data-i18n="312">Социјални мрежи</option><option value="website" data-i18n="313">Веб-страница</option><option value="friend" data-i18n="314">Пријател или член</option><option value="media" data-i18n="315">Медиуми</option><option value="event" data-i18n="316">Настан</option><option value="other" data-i18n="317">Друго</option></select></label>
+<label style="grid-column:1/-1;display:flex;gap:10px;align-items:flex-start"><input type="checkbox" name="consent" required style="width:auto;flex:none;margin-top:4px"><span data-i18n="318">Се согласувам податоците да се чуваат за евиденција на членството. Имињата не се објавуваат; пристап имаат само овластени администратори. За исправка или бришење: zdnp.mk@gmail.com.</span></label>
+<div id="membership-turnstile" style="grid-column:1/-1"></div>
+<button class="btn btn-primary" type="submit" id="membership-submit" disabled><span data-i18n="319">Зачлени се</span></button>
+</fieldset><p id="membership-register-status" role="status" aria-live="polite" data-i18n="320">Формата ќе биде активна по конфигурирање на безбедното зачленување.</p></form></div></div></section>
 <section class="news-section" id="vesti" aria-labelledby="news-title">
 <div class="container">
 <div class="section-head"><div class="section-kicker" data-i18n="214">Актуелности</div><h2 id="news-title" data-i18n="215">Вести и новости</h2><p data-i18n="216">Новости и известувања од граѓанската платформа „Нов почеток“ – Скопје.</p></div>
@@ -706,6 +719,27 @@ i18nTexts["280"]=["По повод божиќните празници, Плат
 i18nTexts["281"]=["Хуманитарни активности","Aktivitete humanitare"];
 i18nTexts["282"]=["„Нов почеток“ со донација на 80 парчиња облека во КПД Идризово","“Fillim i Ri” dhuron 80 artikuj veshjesh në Burgun e Idrizovës"];
 i18nTexts["283"]=["На 27 декември 2026 година, во КПД Идризово беа поделени 50 зимски капи, 10 блузони и 20 маички, донација од Платформата „Нов почеток – Скопје“.","Më 27 dhjetor 2026, në Burgun e Idrizovës u shpërndanë 50 kapela dimërore, 10 bluza me mëngë të gjata dhe 20 bluza me mëngë të shkurtra, donacion nga Platforma “Fillim i Ri – Shkup”."];
+i18nTexts["300"]=["Зачлени се во платформата","Anëtarësohu në platformë"];
+i18nTexts["301"]=["Име","Emri"];
+i18nTexts["302"]=["Презиме","Mbiemri"];
+i18nTexts["303"]=["Град","Qyteti"];
+i18nTexts["304"]=["Возраст (над 18 години)","Mosha (mbi 18 vjeç)"];
+i18nTexts["305"]=["Регион на живеење","Rajoni i banimit"];
+i18nTexts["306"]=["Избери","Zgjidh"];
+i18nTexts["307"]=["Северен (со Скопје)","Verior (me Shkupin)"];
+i18nTexts["308"]=["Јужен","Jugor"];
+i18nTexts["309"]=["Западен","Perëndimor"];
+i18nTexts["310"]=["Источен","Lindor"];
+i18nTexts["311"]=["Од каде слушнавте за платформата?","Si dëgjuat për platformën?"];
+i18nTexts["312"]=["Социјални мрежи","Rrjetet sociale"];
+i18nTexts["313"]=["Веб-страница","Faqja e internetit"];
+i18nTexts["314"]=["Пријател или член","Mik ose anëtar"];
+i18nTexts["315"]=["Медиуми","Media"];
+i18nTexts["316"]=["Настан","Ngjarje"];
+i18nTexts["317"]=["Друго","Tjetër"];
+i18nTexts["318"]=["Се согласувам податоците да се чуваат за евиденција на членството. Имињата не се објавуваат; пристап имаат само овластени администратори. За исправка или бришење: zdnp.mk@gmail.com.","Pranoj që të dhënat të ruhen për evidencën e anëtarësisë. Emrat nuk publikohen; qasje kanë vetëm administratorët e autorizuar. Për korrigjim ose fshirje: zdnp.mk@gmail.com."];
+i18nTexts["319"]=["Зачлени се","Anëtarësohu"];
+i18nTexts["320"]=["Формата ќе биде активна по конфигурирање на безбедното зачленување.","Formulari do të aktivizohet pas konfigurimit të anëtarësimit të sigurt."];
 window.criteriaSq = ["Marrja e përgjegjësisë", "Sjellja dhe respektimi i rregullave", "Pjesëmarrja në programe risocializimi", "Arsimi dhe zhvillimi personal", "Zanati dhe aftësimi profesional", "Shprehitë e punës dhe përgjegjësia", "Komunikimi dhe zgjidhja e konflikteve", "Stabiliteti personal dhe shprehitë e shëndetshme", "Përgjegjësia ndaj familjes dhe shoqërisë", "Plani për jetën pas lirimit"];
 window.messagesSq = ["Nevojitet mbështetje e shtuar dhe plan individual.", "Përparim fillestar ose i pjesshëm.", "Përparim i mirë sipas kritereve ilustruese.", "Shkallë e lartë përparimi.", "Shkallë shumë e lartë përparimi sipas modelit ilustrues."];
 window.currentLang='mk';
@@ -843,9 +877,24 @@ setLanguage(preferred);
   root.querySelectorAll('svg[data-membership-map] [data-region]').forEach(el=>el.setAttribute('aria-label',t[el.dataset.region]+' · '+counts[el.dataset.region]+' '+t.members));
   const selected=root.querySelector('.membership-region[aria-pressed="true"]');if(selected)selectRegion(selected.dataset.region);
  };
+ window.zdnpApplyMembershipStats=function(data){
+  if(!data||!data.counts||!Object.keys(counts).every(k=>Number.isSafeInteger(data.counts[k])&&data.counts[k]>=0))return;
+  Object.assign(counts,data.counts);const sum=Object.values(counts).reduce((a,b)=>a+b,0),fmt=n=>n.toLocaleString('mk-MK');
+  const t=root.querySelector('.membership-total');t.textContent=fmt(sum);t.setAttribute('aria-label',fmt(sum)+' '+translations[window.currentLang==='sq'?'sq':'mk'].members);
+  Object.entries(counts).forEach(([region,n])=>{
+   const btn=root.querySelector('button[data-region="'+region+'"]'),share=sum?n/sum*100:0;
+   btn.style.setProperty('--region-share',share.toFixed(2)+'%');btn.querySelector('.membership-region-value').textContent=fmt(n);btn.querySelector('.membership-region-percent').textContent=share.toFixed(1).replace('.',',')+'%';
+   const label=root.querySelector('[data-membership-map-label="'+region+'"]');label.nextElementSibling.textContent=fmt(n);
+   const shape=root.querySelector('svg [data-region="'+region+'"]');shape.querySelector('title').textContent=translations[window.currentLang==='sq'?'sq':'mk'][region]+' — '+fmt(n);
+  });
+  i18nTexts['211']=['Податоците се однесуваат исклучиво на членови на платформата „Нов почеток – Скопје“. Бројките се ажурираат онлајн.','Të dhënat u referohen vetëm anëtarëve të platformës “Fillim i Ri – Shkup”. Numrat përditësohen online.'];
+  root.querySelector('.membership-footnote').textContent=i18nTexts['211'][window.currentLang==='sq'?1:0];
+  window.zdnpMembershipLanguage(window.currentLang);
+ };
  window.zdnpMembershipLanguage(window.currentLang);
 })();
 </script>
+<script defer src="/assets/membership-register.js"></script>
 <script id="zdnp-news-share">
 (function(){
  const copyStatus={mk:"Текстот е копиран. Залепи го во Facebook за да објавиш.",sq:"Teksti u kopjua. Ngjite në Facebook për ta publikuar."};
