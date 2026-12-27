@@ -8,9 +8,17 @@ async function refresh(){
 }
 async function start(){try{
  const d=await refresh();
- const script=document.createElement('script');script.src='https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';script.async=true;
- script.onload=()=>{window.turnstile.ready(()=>{widget=window.turnstile.render('#membership-turnstile',{sitekey:d.siteKey,action:'membership',callback:t=>{token=t;enable();},'expired-callback':()=>{token='';enable();},'error-callback':()=>{token='';enable();msg('Проверката не успеа. Обиди се подоцна.','Verifikimi dështoi. Provo më vonë.');}});fields.disabled=false;msg('','');});};
- script.onerror=()=>msg('Безбедносната проверка е недостапна.','Verifikimi i sigurisë nuk është i disponueshëm.');document.head.append(script);
+ const unavailable=()=>{fields.disabled=true;token='';enable();msg('Безбедносната проверка е недостапна.','Verifikimi i sigurisë nuk është i disponueshëm.');};
+ // Register the explicit Turnstile API callback BEFORE loading the asynchronous script.
+ const callbackName='zdnpMembershipTurnstileReady';
+ window[callbackName]=()=>{try{
+  if(widget!==undefined)return;
+  msg('','');
+  widget=window.turnstile.render('#membership-turnstile',{sitekey:d.siteKey,action:'membership',callback:t=>{token=t;enable();},'expired-callback':()=>{token='';enable();},'error-callback':()=>{token='';enable();msg('Проверката не успеа. Обиди се подоцна.','Verifikimi dështoi. Provo më vonë.');}});
+  fields.disabled=false;
+ }catch{unavailable();}};
+ const script=document.createElement('script');script.src='https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit&onload='+callbackName;script.async=true;
+ script.onerror=unavailable;document.head.append(script);
  }catch{/* Until database and Turnstile are configured, leave form disabled. */}
 }
 form.addEventListener('submit',async e=>{e.preventDefault();if(busy||!token||!form.reportValidity())return;busy=true;enable();const fd=new FormData(form);
