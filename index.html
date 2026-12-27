@@ -5,8 +5,8 @@
 <meta charset="utf-8"/>
 <meta content="width=device-width, initial-scale=1" name="viewport"/>
 <meta content="#082d4b" name="theme-color"/>
-<meta content="Граѓанска платформа „Нов почеток – Скопје“ (ЗДНП) за човекови права, права на осудени лица, ресоцијализација, реинтеграција и поддршка на семејствата." name="description"/>
-<title>Нов почеток – Скопје | Човекови права и ресоцијализација</title>
+<meta content="ЗДНП „Нов почеток – Скопје“ нуди информации за права на затвореници, посети во затвори, поддршка на семејствата и ресоцијализација на осудени лица." name="description"/>
+<title>Нов почеток – Скопје | Права на затвореници и посети</title>
 <link rel="canonical" href="https://zdnp.org/"/>
 <meta name="robots" content="index, follow, max-image-preview:large"/>
 <script type="application/ld+json">
@@ -24,7 +24,7 @@
       ],
       "url": "https://zdnp.org/",
       "logo": "https://zdnp.org/assets/logo.svg",
-      "description": "Граѓанска платформа „Нов почеток – Скопје“ (ЗДНП) за човекови права, права на осудени лица, ресоцијализација, реинтеграција и поддршка на семејствата.",
+      "description": "ЗДНП „Нов почеток – Скопје“ нуди информации за права на затвореници, посети во затвори, поддршка на семејствата и ресоцијализација на осудени лица.",
       "sameAs": [
         "https://www.facebook.com/share/1K4GPP2dSV/"
       ],
@@ -601,6 +601,10 @@ nav a:focus-visible,.language-switch button:focus-visible,.menu-toggle:focus-vis
 <p class="disclaimer"><span data-i18n="109">Информациите на оваа веб-страница се општ информативен приказ на целите и планираните активности на платформата. Активностите во установи се спроведуваат само со потребните одобренија. Платформата не заменува надлежни институции ниту лиценцирани даватели на специјализирани услуги.</span></p>
 </div>
 </section>
+<aside class="container" style="padding-block:32px;text-align:center;line-height:2">
+<a lang="mk" href="/zatvori/"><strong>Водич за семејства · Посети во затвори и права на осудени лица</strong></a><br>
+<a lang="sq" href="/burgjet/">Udhëzues për familjet · Vizitat në burgje dhe të drejtat e të burgosurve</a>
+</aside>
 <section id="e-podnesoci" style="background:#f0f5f9;padding:70px 0"><div class="container">
 <div class="section-head"><span class="section-kicker" data-i18n="121">Е-ПОДНЕСОЦИ</span><h2 data-i18n="122">Поднесете барање или пријава</h2><p data-i18n="149">Тест-приемот е за тест-поднесоци. Не внесувајте вистински лични или затворски податоци.</p></div>
 <div class="card" style="max-width:850px;margin:auto;transform:none"><form id="publicSubmissionForm" style="display:grid;gap:14px">
@@ -794,8 +798,8 @@ function setLanguage(lang){
   const total=document.getElementById('totalScore');
   if(total&&Number(total.textContent.split('/')[0])===0){document.getElementById('scoreMeaning').textContent=window.currentLang==='sq'?'Zgjidhni vlerat për të parë shembullin.':'Изберете вредности за да го видите примерот.';}
   else if(typeof updateScore==='function')updateScore();
-  document.title=window.currentLang==='sq'?'Fillim i Ri – Shkup | Të drejtat e njeriut dhe risocializimi':'Нов почеток – Скопје | Човекови права и ресоцијализација';
-  document.querySelector('meta[name="description"]').content=window.currentLang==='sq'?'Platforma qytetare Fillim i Ri – Shkup (ZDNP): të drejtat e njeriut, të drejtat e personave të dënuar, risocializimi, riintegrimi dhe mbështetja e familjeve.':'Граѓанска платформа „Нов почеток – Скопје“ (ЗДНП) за човекови права, права на осудени лица, ресоцијализација, реинтеграција и поддршка на семејствата.';
+  document.title=window.currentLang==='sq'?'Fillim i Ri – Shkup | Të drejtat e të burgosurve dhe vizitat':'Нов почеток – Скопје | Права на затвореници и посети';
+  document.querySelector('meta[name="description"]').content=window.currentLang==='sq'?'Platforma qytetare Fillim i Ri – Shkup (ZDNP): të drejtat e njeriut, të drejtat e personave të dënuar, risocializimi, riintegrimi dhe mbështetja e familjeve.':'ЗДНП „Нов почеток – Скопје“ нуди информации за права на затвореници, посети во затвори, поддршка на семејствата и ресоцијализација на осудени лица.';
   try{localStorage.setItem('zdnp-lang',window.currentLang)}catch(e){}
 }
 document.querySelectorAll('[data-lang]').forEach(b=>b.addEventListener('click',()=>setLanguage(b.dataset.lang)));
