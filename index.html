@@ -202,6 +202,36 @@
 .membership-live{margin:10px 0 0;font-size:.9rem;color:var(--navy);font-weight:700;min-height:1.5em}
 @media(max-width:800px){.membership-layout{grid-template-columns:1fr}.membership-map-panel,.membership-summary{padding:22px}}
 @media(max-width:450px){.membership-map text{font-size:14px}.membership-map .map-count{font-size:18px}.membership-region-top{font-size:.88rem}}
+
+/* Membership registration — scoped to the public form. */
+#membership-registration.membership-registration-card{display:grid;grid-template-columns:minmax(245px,.36fr) minmax(0,1fr);margin-top:24px;padding:0;overflow:hidden;min-width:0}
+#membership-registration .membership-registration-intro{background:linear-gradient(150deg,#0d4268,#082d4b);color:#e9f1f8;padding:clamp(26px,3.4vw,44px);display:flex;flex-direction:column;justify-content:center;align-items:flex-start}
+#membership-registration .membership-registration-intro::before{content:"";display:block;width:42px;height:3px;background:var(--gold);border-radius:3px;margin-bottom:20px}
+#membership-registration .membership-registration-intro h3{color:#fff;font-size:clamp(1.65rem,2.8vw,2.35rem);line-height:1.16;letter-spacing:-.035em;margin:0 0 14px}
+#membership-registration .membership-registration-intro p{margin:0;font-size:1rem;line-height:1.65;color:#dbe7f1;max-width:32ch}
+#membershipRegisterForm{padding:clamp(24px,3.2vw,42px);min-width:0;margin:0;background:#fff}
+#membership-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px 20px;border:0;padding:0;margin:0;min-width:0}
+#membership-fields .membership-field{display:grid;align-content:start;gap:7px;min-width:0;font-weight:700;color:var(--navy);font-size:.94rem;line-height:1.4}
+#membership-fields .membership-field input,#membership-fields .membership-field select{width:100%;min-width:0;min-height:49px;border:1px solid #cbd8e4;border-radius:11px;padding:11px 13px;background:#f9fbfd;color:var(--ink);font:inherit;font-weight:500;font-size:1rem;line-height:1.4;transition:border-color .18s,box-shadow .18s,background .18s}
+#membership-fields .membership-field select{padding-right:28px}
+#membership-fields .membership-field input:focus,#membership-fields .membership-field select:focus{outline:2px solid #246d9d;outline-offset:2px;border-color:#246d9d;background:#fff}
+#membership-fields:disabled .membership-field input,#membership-fields:disabled .membership-field select{background:#f2f5f8;color:#65798a;cursor:not-allowed}
+#membership-fields .membership-consent{grid-column:1/-1;display:flex;align-items:flex-start;gap:12px;margin-top:2px;padding:16px;background:#f2f7fb;border:1px solid #dce8f0;border-radius:13px;font-size:.89rem;line-height:1.65;color:#354e63;cursor:pointer}
+#membership-fields .membership-consent input{appearance:auto;accent-color:var(--navy);width:20px;height:20px;flex:0 0 20px;margin:3px 0 0;cursor:pointer}
+#membership-fields .membership-consent input:focus-visible{outline:2px solid #246d9d;outline-offset:3px}
+#membership-fields .membership-actions{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:14px;align-items:center;justify-content:space-between;min-width:0;border-top:1px solid var(--line);padding-top:18px}
+#membership-turnstile{min-width:0;max-width:100%}
+#membership-submit{display:inline-flex;align-items:center;justify-content:center;background:var(--navy);color:#fff;border:1px solid var(--navy);border-radius:12px;min-height:50px;padding:13px 24px;font:inherit;font-weight:750;font-size:1rem;cursor:pointer;transition:background .18s,border-color .18s;white-space:normal;text-align:center}
+#membership-submit:not(:disabled):hover{background:var(--blue);border-color:var(--blue)}
+#membership-submit:focus-visible{outline:2px solid #246d9d;outline-offset:3px}
+#membership-submit:disabled{background:#e6edf3;border-color:#dbe5ed;color:#63778a;cursor:not-allowed}
+#membership-register-status{margin:15px 0 0;padding:12px 14px;border-radius:10px;font-size:.92rem;font-weight:650;background:#edf4fa;color:var(--navy);line-height:1.55}
+#membership-register-status:empty{display:none}
+#membership-register-status[data-state="success"]{background:#eaf6ef;color:#155c38}
+#membership-register-status[data-state="error"]{background:#fff0ef;color:#a23730}
+@media(max-width:800px){#membership-registration.membership-registration-card{grid-template-columns:minmax(0,1fr)}#membership-registration .membership-registration-intro{padding:26px 28px}#membership-registration .membership-registration-intro p{max-width:none}#membership-register-status{font-size:.9rem}}
+@media(max-width:580px){#membership-fields{grid-template-columns:minmax(0,1fr);gap:15px}#membershipRegisterForm{padding:20px}#membership-registration .membership-registration-intro{padding:23px 20px}#membership-registration .membership-registration-intro::before{margin-bottom:13px}#membership-fields .membership-actions{align-items:stretch;flex-direction:column}#membership-submit{width:100%;min-height:51px}#membership-fields .membership-consent{padding:13px;font-size:.85rem}}
+@media(max-width:360px){#membershipRegisterForm{padding:16px}#membership-registration .membership-registration-intro{padding:21px 16px}}
 .news-section{background:#f5f8fb;border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
 .news-card{max-width:860px;margin:0 auto;display:grid;grid-template-columns:170px 1fr;overflow:hidden;border:1px solid #dce5ed;border-radius:22px;background:#fff;box-shadow:0 12px 35px rgba(8,45,75,.07)}
 .news-card-side{display:flex;flex-direction:column;align-items:flex-start;justify-content:space-between;gap:18px;padding:25px;background:linear-gradient(155deg,#0d4268,#082d4b);color:#fff}
@@ -362,19 +392,19 @@ nav a:focus-visible,.language-switch button:focus-visible,.menu-toggle:focus-vis
 <button type="button" class="membership-region" data-region="west" aria-pressed="false" style="--region-color:#7561a8;--region-share:19.41%"><span class="membership-region-top"><span class="membership-region-name"><span class="membership-dot"></span><span data-i18n="209">Западен регион</span></span><span class="membership-region-value">702</span></span><span class="membership-progress"><span></span></span><span class="membership-region-percent">19,4%</span></button>
 <button type="button" class="membership-region" data-region="south" aria-pressed="false" style="--region-color:#c38b2b;--region-share:18.55%"><span class="membership-region-top"><span class="membership-region-name"><span class="membership-dot"></span><span data-i18n="210">Јужен регион</span></span><span class="membership-region-value">671</span></span><span class="membership-progress"><span></span></span><span class="membership-region-percent">18,6%</span></button>
 </div><p class="membership-footnote" data-i18n="211">Податоците се однесуваат исклучиво на членови на платформата „Нов почеток – Скопје“, заклучно со 27.12.2026 година.</p>
-</div></div><div id="membership-registration" class="membership-summary" style="margin-top:24px">
-<h3 data-i18n="300">Зачлени се во платформата</h3>
-<form id="membershipRegisterForm" style="display:grid;gap:12px;margin-top:16px">
-<fieldset id="membership-fields" disabled style="border:0;padding:0;margin:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:12px">
-<label><span data-i18n="301">Име</span><input name="first_name" required maxlength="80" autocomplete="given-name"></label>
-<label><span data-i18n="302">Презиме</span><input name="last_name" required maxlength="80" autocomplete="family-name"></label>
-<label><span data-i18n="303">Град</span><input name="city" required maxlength="100" autocomplete="address-level2"></label>
-<label><span data-i18n="304">Возраст (над 18 години)</span><input name="age" type="number" min="19" max="120" step="1" required></label>
-<label><span data-i18n="305">Регион на живеење</span><select name="region" required><option value="" data-i18n="306">Избери</option><option value="north" data-i18n="307">Северен (со Скопје)</option><option value="south" data-i18n="308">Јужен</option><option value="west" data-i18n="309">Западен</option><option value="east" data-i18n="310">Источен</option></select></label>
-<label><span data-i18n="311">Од каде слушнавте за платформата?</span><select name="referral" required><option value="" data-i18n="306">Избери</option><option value="social" data-i18n="312">Социјални мрежи</option><option value="website" data-i18n="313">Веб-страница</option><option value="friend" data-i18n="314">Пријател или член</option><option value="media" data-i18n="315">Медиуми</option><option value="event" data-i18n="316">Настан</option><option value="other" data-i18n="317">Друго</option></select></label>
-<label style="grid-column:1/-1;display:flex;gap:10px;align-items:flex-start"><input type="checkbox" name="consent" required style="width:auto;flex:none;margin-top:4px"><span data-i18n="318">Се согласувам Платформата „Нов почеток – Скопје“ да ги обработува наведените податоци за евиденција на членството додека трае членството. Податоците не се објавуваат; пристап имаат само овластени администратори. За исправка, повлекување на согласноста или бришење: zdnp.mk@gmail.com.</span></label>
-<div id="membership-turnstile" style="grid-column:1/-1"></div>
-<button class="btn btn-primary" type="submit" id="membership-submit" disabled><span data-i18n="319">Зачлени се</span></button>
+</div></div><div id="membership-registration" class="membership-summary membership-registration-card" role="region" aria-labelledby="membership-registration-title">
+<div class="membership-registration-intro"><h3 id="membership-registration-title" data-i18n="300">Зачлени се во платформата</h3><p data-i18n="321">За членство треба да имате над 18 години. Пополнете ги сите задолжителни полиња.</p></div>
+<form id="membershipRegisterForm" aria-labelledby="membership-registration-title">
+<fieldset id="membership-fields" disabled>
+<label class="membership-field"><span data-i18n="301">Име</span><input name="first_name" required maxlength="80" autocomplete="given-name"></label>
+<label class="membership-field"><span data-i18n="302">Презиме</span><input name="last_name" required maxlength="80" autocomplete="family-name"></label>
+<label class="membership-field"><span data-i18n="303">Град</span><input name="city" required maxlength="100" autocomplete="address-level2"></label>
+<label class="membership-field"><span data-i18n="304">Возраст (над 18 години)</span><input name="age" type="number" inputmode="numeric" min="19" max="120" step="1" required></label>
+<label class="membership-field"><span data-i18n="305">Регион на живеење</span><select name="region" required><option value="" data-i18n="306">Избери</option><option value="north" data-i18n="307">Северен (со Скопје)</option><option value="south" data-i18n="308">Јужен</option><option value="west" data-i18n="309">Западен</option><option value="east" data-i18n="310">Источен</option></select></label>
+<label class="membership-field"><span data-i18n="311">Од каде слушнавте за платформата?</span><select name="referral" required><option value="" data-i18n="306">Избери</option><option value="social" data-i18n="312">Социјални мрежи</option><option value="website" data-i18n="313">Веб-страница</option><option value="friend" data-i18n="314">Пријател или член</option><option value="media" data-i18n="315">Медиуми</option><option value="event" data-i18n="316">Настан</option><option value="other" data-i18n="317">Друго</option></select></label>
+<label class="membership-consent"><input type="checkbox" name="consent" required><span data-i18n="318">Се согласувам Платформата „Нов почеток – Скопје“ да ги обработува наведените податоци за евиденција на членството додека трае членството. Податоците не се објавуваат; пристап имаат само овластени администратори. За исправка, повлекување на согласноста или бришење: zdnp.mk@gmail.com.</span></label>
+<div class="membership-actions"><div id="membership-turnstile"></div>
+<button type="submit" id="membership-submit" disabled><span data-i18n="319">Зачлени се</span></button></div>
 </fieldset><p id="membership-register-status" role="status" aria-live="polite" data-i18n="320">Формата ќе биде активна по конфигурирање на безбедното зачленување.</p></form></div></div></section>
 <section class="news-section" id="vesti" aria-labelledby="news-title">
 <div class="container">
@@ -740,6 +770,7 @@ i18nTexts["317"]=["Друго","Tjetër"];
 i18nTexts["318"]=["Се согласувам Платформата „Нов почеток – Скопје“ да ги обработува наведените податоци за евиденција на членството додека трае членството. Податоците не се објавуваат; пристап имаат само овластени администратори. За исправка, повлекување на согласноста или бришење: zdnp.mk@gmail.com.","Pranoj që Platforma “Fillim i Ri – Shkup” t’i përpunojë të dhënat e dhëna për evidencën e anëtarësisë për aq kohë sa zgjat anëtarësia. Të dhënat nuk publikohen; qasje kanë vetëm administratorët e autorizuar. Për korrigjim, tërheqje të pëlqimit ose fshirje: zdnp.mk@gmail.com."];
 i18nTexts["319"]=["Зачлени се","Anëtarësohu"];
 i18nTexts["320"]=["Формата ќе биде активна по конфигурирање на безбедното зачленување.","Formulari do të aktivizohet pas konfigurimit të anëtarësimit të sigurt."];
+i18nTexts["321"]=["За членство треба да имате над 18 години. Пополнете ги сите задолжителни полиња.","Për anëtarësim duhet të jeni mbi 18 vjeç. Plotësoni të gjitha fushat e detyrueshme."];
 window.criteriaSq = ["Marrja e përgjegjësisë", "Sjellja dhe respektimi i rregullave", "Pjesëmarrja në programe risocializimi", "Arsimi dhe zhvillimi personal", "Zanati dhe aftësimi profesional", "Shprehitë e punës dhe përgjegjësia", "Komunikimi dhe zgjidhja e konflikteve", "Stabiliteti personal dhe shprehitë e shëndetshme", "Përgjegjësia ndaj familjes dhe shoqërisë", "Plani për jetën pas lirimit"];
 window.messagesSq = ["Nevojitet mbështetje e shtuar dhe plan individual.", "Përparim fillestar ose i pjesshëm.", "Përparim i mirë sipas kritereve ilustruese.", "Shkallë e lartë përparimi.", "Shkallë shumë e lartë përparimi sipas modelit ilustrues."];
 window.currentLang='mk';
@@ -894,7 +925,7 @@ setLanguage(preferred);
  window.zdnpMembershipLanguage(window.currentLang);
 })();
 </script>
-<script defer src="/assets/membership-register.js?v=91f2eb96"></script>
+<script defer src="/assets/membership-register.js?v=20261227-ui2"></script>
 <script id="zdnp-news-share">
 (function(){
  const copyStatus={mk:"Текстот е копиран. Залепи го во Facebook за да објавиш.",sq:"Teksti u kopjua. Ngjite në Facebook për ta publikuar."};
