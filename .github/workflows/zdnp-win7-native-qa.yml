@@ -121,10 +121,13 @@ jobs:
           Stop-Process -Id $p.Id -Force
           $p.WaitForExit()
           Write-Host 'PASS launch from background'
+          $startup = [Microsoft.Win32.Registry]::GetValue('HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run','ZDNPOnline',$null)
+          if ($startup -ne ('"' + $exe + '" --background')) {throw "Invalid auto-start: $startup"}
+          Write-Host 'PASS quoted auto-start path'
           $u = Start-Process $uninstall -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait -PassThru
           if ($u.ExitCode -or (Test-Path $exe)) {throw 'Removal failed'}
           Assert-Hash $data $dataHash
-          if (Get-ItemPropertyValue 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' ZDNPOnline -ErrorAction SilentlyContinue) {throw 'Dangling startup'}
+          if ($null -ne [Microsoft.Win32.Registry]::GetValue('HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run','ZDNPOnline',$null)) {throw 'Dangling startup'}
           Write-Host 'PASS uninstall retains custom file'
           Invoke-SetupTest fresh
           Assert-Hash $exe $digest
