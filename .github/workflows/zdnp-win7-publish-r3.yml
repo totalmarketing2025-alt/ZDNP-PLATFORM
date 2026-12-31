@@ -1,0 +1,40 @@
+name: Publish verified Windows 7 r3 installer
+on:
+  push:
+    branches: [build/zdnp-win7-033]
+    paths: ['.github/workflows/zdnp-win7-publish-r3.yml']
+permissions:
+  actions: read
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/download-artifact@v6
+        with:
+          github-token: ${{ github.token }}
+          run-id: 52945016739
+          name: ZDNP-Setup-x86-x64
+          path: input
+      - name: Verify, release and download
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          tag=win7-v0.3.3-r3
+          file=ZDNP-ePodnesoci-0.3.3-r3-Win7-x86-x64.exe
+          sha=bb3120f2456502cb542529b7cb93eebfc4ae0371a2ddb7f033baeb600e673682
+          cp input/*.exe "$file"
+          echo "$sha  $file" | sha256sum -c -
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            gh release create "$tag" "$file" --target e07d355a9d9f63b1a56fca38caecfddfe11fbf98 --prerelease --latest=false --title 'ЗДНП е-Поднесоци 0.3.3 r3 • Windows 7 SP1 x86 / x64' --notes "Еден инсталер за 32 и 64 бита. Затворете ја претходната верзија и инсталирајте врз r2. Стартувајте преку ZDNP е-Поднесоци. Вграден прозорец без надворешен прелистувач. Тест-издание за проверка на стартувањето. Проверено на Windows Server 2022. Нема потврда на вистински Windows 7 SP1 или Authenticode потпис. Вградената верзија на Electron 22 веќе не добива безбедносни поправки. За чувствителни податоци користете поддржан систем и клиент. SHA-256: $sha"
+          fi
+          url=$(gh release view "$tag" --json assets -q '.assets[].url' | grep -F "/$file")
+          echo "$url"
+          mkdir check
+          curl -fsSL --retry 4 "$url" -o "check/$file"
+          cmp "$file" "check/$file"
+          stat -c "Bytes %s" "check/$file"
+          echo "PASS $url"
