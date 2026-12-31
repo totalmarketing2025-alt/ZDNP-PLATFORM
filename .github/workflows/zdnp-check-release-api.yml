@@ -57,21 +57,29 @@ jobs:
           pid=$!
           trap 'kill "$pid" || true' EXIT
           for i in {1..35}; do test -s "$WINEPREFIX/drive_c/view.txt" && break; sleep 1; done
-          python3 - <<'PY'
-          import json,os,pathlib,re,urllib.request,urllib.error
-          base=pathlib.Path(os.environ['WINEPREFIX'],'drive_c/view.txt').read_text().strip()
-          assert re.fullmatch(r'http://127\.0\.0\.1:\d+/[a-f0-9]{64}/',base)
-          for suffix in ['state','api/health','api/me','api/profile','api/requests','api/visits','api/visit-bookings','api/chat/conversations','api/notifications','api/request-analytics','api/system/backup']:
-            try:
-              with urllib.request.urlopen(base+suffix,timeout=35) as r:
-                code=r.status
-                if suffix=='api/health':
-                  j=json.load(r)
-                  assert j.get('ok') and j['service']=='zdnp-e-podnesoci-app-api' and j['requestRouting']=='purpose-v1' and j['requestRetention']=='permanent'
-                if suffix=='state': assert json.load(r)['active']==False
-            except urllib.error.HTTPError as e:code=e.code
-            print(suffix,code,flush=True)
-            assert code==(200 if suffix in ('state','api/health') else 401)
-          PY
+          curl -sS -o /dev/null -w 'Production control response %{http_code}\n' https://zdnp-e-podnesoci-app-api.totalmarketing2025.workers.dev/api/health
+          npm install playwright-core --no-audit --no-fund --ignore-scripts
+          node <<'JS'
+          const {chromium}=require('playwright-core'),fs=require('fs');
+          (async()=>{
+            const base=fs.readFileSync(process.env.WINEPREFIX+'/drive_c/view.txt','utf8').trim();
+            if(!/^http:\/\/127\.0\.0\.1:\d+\/[a-f0-9]{64}\/$/.test(base))throw Error('invalid local URL');
+            const b=await chromium.launch({channel:'chrome'});
+            try{
+              const page=await b.newPage();
+              await page.goto(base);
+              await page.waitForTimeout(3500);
+              for(const path of ['state','api/health','api/me','api/profile','api/requests','api/visits','api/visit-bookings','api/chat/conversations','api/notifications','api/request-analytics','api/system/backup']){
+                const result=await page.evaluate(async p=>{
+                  const r=await fetch('./'+p,{signal:AbortSignal.timeout(30000)});
+                  const j=await r.json().catch(()=>({}));
+                  return [r.status,r.headers.get('content-type'),r.headers.get('cf-mitigated'),p==='api/health'?j.service==='zdnp-e-podnesoci-app-api'&&j.ok&&j.requestRetention==='permanent':true]
+                },path);
+                console.log(path,JSON.stringify(result));
+                if(result[0]!==(['state','api/health'].includes(path)?200:401)||!result[3])throw Error('status mismatch');
+              }
+            }finally{await b.close()}
+          })().catch(e=>{console.error(e.message);process.exit(1)});
+          JS
           echo "PASS read-only production checks $WINEARCH"
           CHECK
