@@ -28,6 +28,8 @@ for folder in ("lib","test"):
             s = s.replace("await file.readAsBytes()", "await File(file.path!).readAsBytes()")
             if "import 'dart:io';" not in s:
                 s = "import 'dart:io';\n" + s
+        s = s.replace("Избрани: ${files.length}", "Избрани: ${result.files.length}")
+        s = s.replace("GlobalMaterialLocalizations.delegate", "flutter_localizations.GlobalMaterialLocalizations.delegate")
         if path == Path("lib/main.dart"):
             s += """
 Future<String?> saveWindowsFile({required String fileName, required Uint8List bytes,
