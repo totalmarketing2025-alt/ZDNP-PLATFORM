@@ -18,14 +18,17 @@ class WebSocket {
 }
 class PortalApi {
   bool hasSession=false;
+  int _generation=0;
   void dispose(){}
   Future<void> restoreSession() async {hasSession=(await get('/state'))['active']==true;}
   Future<void> login({required String username,required String password}) async {
+    _generation++; hasSession=false;
     await post('/api/login',{'username':username,'password':password});
     await restoreSession();
     if(!hasSession) throw const ApiException('Нема важечка сесија.');
   }
   Future<html.HttpRequest> _request(String path,String method,{Object? data,bool binary=false}) async {
+    final issued=_generation;
     final r=html.HttpRequest();
     r.open(method,'.'+path);
     r.timeout=60000;
@@ -36,9 +39,11 @@ class PortalApi {
     r.send(data);
     await done.future.timeout(const Duration(seconds:65));
     final code=r.status??0;
+    if(issued!=_generation)throw const ApiException('Сесијата е сменета.');
     if(code==401)hasSession=false;
     if(code<200||code>=300){
       String message=code==429?'Премногу обиди. Почекај.':'Неуспешно барање. Проверете ја врската.';
+      if(code==403)message='Пристапот е одбиен. Проверете ги дозволите и врската со серверот.';
       if(!binary){try{message=jsonDecode(r.responseText!)['error']?.toString()??message;}catch(_){}}
       throw ApiException(message,statusCode:code);
     }
@@ -46,19 +51,26 @@ class PortalApi {
   }
   Future<Map<String,dynamic>> _send(String path,{String method='GET',Map<String,Object?>? body})async{
     final res=await _request(path,method,data:body==null?null:jsonEncode(body));
-    final value=jsonDecode(res.responseText?.isNotEmpty==true?res.responseText!:'{}');
-    return Map<String,dynamic>.from(value as Map);
+    try {
+      final value=jsonDecode(res.responseText?.isNotEmpty==true?res.responseText!:'{}');
+      if(value is Map<String,dynamic>)return value;
+    } on FormatException { /* use a localized message below */ }
+    throw ApiException('Серверот врати невалиден одговор.',statusCode:res.status);
   }
   Future<Map<String,dynamic>> get(String path)=>_send(path);
   Future<Map<String,dynamic>> post(String path,Map<String,Object?> body)=>_send(path,method:'POST',body:body);
-  Future<void> logout()async{try{await post('/api/logout',{});}finally{hasSession=false;}}
+  Future<void> logout()async{
+    _generation++;
+    hasSession=false;
+    try{await post('/api/logout',{});}on ApiException { /* the launcher clears the local session before sending */ }
+  }
   Future<void> changePassword({required String oldPassword, required String newPassword})async{
     await post('/api/change-password',{'oldPassword':oldPassword,'newPassword':newPassword}); hasSession=false;
   }
   Future<WebSocket> _live(String path)async{
     if(!hasSession) throw const ApiException('Сесијата е истечена.');
     final socket=html.WebSocket(Uri.base.resolve('.'+path).replace(scheme:'ws').toString());
-    try {await socket.onOpen.first.timeout(const Duration(seconds:12));}catch(_){socket.close();rethrow;}
+    try {await Future.any([socket.onOpen.first,socket.onError.first.then((_)=>throw const ApiException('Прекината врска'))]).timeout(const Duration(seconds:12));}catch(_){socket.close();rethrow;}
     return WebSocket(socket);
   }
   Future<WebSocket> connectChatLive()=>_live('/api/chat/live');
@@ -81,6 +93,20 @@ for name in ('main.dart','src/offline_import_page.dart'):
  s=p.read_text().replace("import 'dart:io';","import 'dart:html' as html;" if name=='main.dart' else '')
  s=s.replace('await File(file.path!).readAsBytes()', 'file.bytes!').replace('FilePicker.platform.pickFiles(', 'FilePicker.platform.pickFiles(withData:true, ')
  if name=='main.dart':
+  s=s.replace("          IconButton(tooltip: 'Освежи податоци'", """          if(html.Notification.supported) IconButton(
+            tooltip: 'Известувања',
+            icon: const Icon(Icons.notifications_outlined),
+            onPressed: () async {
+              String text='Известувањата се прикажуваат во насловот на картичката.';
+              try{
+                final allowed=html.Notification.permission=='granted'||await html.Notification.requestPermission()=='granted';
+                if(allowed)text='Известувањата се вклучени додека картичката е отворена.';
+              }catch(_){}
+              if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(text)));
+            }),
+          IconButton(tooltip: 'Освежи податоци'""")
+  s=s.replace("const Text('Идризово'),","const Flexible(child:Text('Идризово',overflow:TextOverflow.ellipsis)),")
+  s=s.replace("    try { await api.logout(); }", "    html.document.title='ZDNP · е-Поднесоци';\n    try { await api.logout(); }")
   s=s[:s.index('  final path = await file_picker.FilePicker.platform.saveFile(')]+"""
   final url=html.Url.createObjectUrlFromBlob(html.Blob([bytes],mimeType??'application/octet-stream'));
   html.AnchorElement(href:url)..download=fileName..click();
@@ -95,9 +121,10 @@ for name in ('main.dart','src/offline_import_page.dart'):
  p.write_text(s)
 p=Path('lib/src/windows_notifications.dart')
 s=p.read_text().replace("import 'dart:io';","import 'dart:html' as html;")
+s=s.replace("import 'package:flutter/services.dart';","").replace("  static const _channel = MethodChannel('zdnp/windows-background');","")
 s=s.replace("import 'package:flutter_secure_storage/flutter_secure_storage.dart';","").replace('final _storage = const FlutterSecureStorage();','').replace('!Platform.isWindows || ','')
 s=s.replace("int.tryParse(await _storage.read(key: _key) ?? '')","int.tryParse(html.window.sessionStorage[_key]??'')").replace('await _storage.write(key: _key, value: next.toString());','html.window.sessionStorage[_key]=next.toString();')
-s=s.replace("final delivered = await _channel.invokeMethod<bool>('notify', summary);","html.document.title='ZDNP • $summary'; final delivered=true;")
+s=s.replace("final delivered = await _channel.invokeMethod<bool>('notify', summary);","html.document.title='ZDNP • $summary'; if(html.Notification.supported && html.Notification.permission=='granted' && html.document.hidden==true){try{html.Notification('ZDNP е-Поднесоци',body:summary,tag:'zdnp-events');}catch(_){}} const delivered=true;")
 p.write_text(s)
 p=Path('pubspec.yaml')
 p.write_text(p.read_text().replace('  assets:\n','  assets:\n    - assets/Roboto-Regular.ttf\n    - assets/Roboto-Bold.ttf\n'))

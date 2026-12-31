@@ -1,14 +1,14 @@
 [Setup]
 AppId={{EF292A63-B8F4-489A-B0C0-35F8D85C5325}
 AppName=ZDNP е-Поднесоци Web
-AppVersion=0.3.3.10
+AppVersion=0.3.3.11
 AppPublisher=ZDNP
 DefaultDirName={localappdata}\Programs\ZDNP-Web
 DefaultGroupName=ZDNP е-Поднесоци Web
 PrivilegesRequired=lowest
 MinVersion=6.1sp1
 OutputDir=out
-OutputBaseFilename=ZDNP-ePodnesoci-0.3.3-Win7-x86-x64
+OutputBaseFilename=ZDNP-ePodnesoci-0.3.3-r2-Win7-x86-x64
 SetupIconFile=zdnp.ico
 UninstallDisplayIcon={app}\zdnp.ico
 Compression=lzma2

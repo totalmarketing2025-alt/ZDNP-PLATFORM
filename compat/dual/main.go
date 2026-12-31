@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/rand"
 	"embed"
 	"encoding/hex"
@@ -42,11 +43,19 @@ func main() {
 	upstream, _ := url.Parse(api)
 	var mu sync.Mutex
 	var session string
+	// Never let a late reply from a previous login change the current account.
+	type requestEpoch struct{}
+	var epoch uint64
 	var touched atomic.Int64
 	touched.Store(time.Now().Unix())
 	test := len(os.Args) == 2 && os.Args[1] == "--self-test"
 	qa := len(os.Args) == 2 && os.Args[1] == "--qa-local"
 	proxy := &httputil.ReverseProxy{
+		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
+			w.Header().Set("Content-Type", "application/json; charset=utf-8")
+			w.WriteHeader(http.StatusBadGateway)
+			io.WriteString(w, `{"error":"Нема врска со серверот. Проверете ја мрежата и обидете се повторно."}`)
+		},
 		Rewrite: func(p *httputil.ProxyRequest) {
 			p.SetURL(upstream)
 			p.Out.Header.Del("Cookie")
@@ -55,22 +64,36 @@ func main() {
 			p.Out.Header.Set("Origin", api)
 			mu.Lock()
 			defer mu.Unlock()
-			if session != "" && p.Out.URL.Path != "/api/login" {
+			path := p.Out.URL.Path
+			if path == "/api/login" {
+				epoch++
+				session = ""
+			}
+			p.Out = p.Out.WithContext(context.WithValue(p.Out.Context(), requestEpoch{}, epoch))
+			if session != "" && path != "/api/login" {
 				p.Out.AddCookie(&http.Cookie{Name: "sid", Value: session})
+			}
+			if path == "/api/logout" {
+				epoch++
+				session = ""
 			}
 		},
 		ModifyResponse: func(r *http.Response) error {
 			mu.Lock()
 			defer mu.Unlock()
-			if r.StatusCode == 401 || r.Request.URL.Path == "/api/logout" {
-				session = ""
-			}
-			for _, c := range r.Cookies() {
-				if c.Name == "sid" {
-					if b, e := hex.DecodeString(c.Value); e == nil && len(b) == 32 {
-						session = c.Value
-					} else {
-						session = ""
+			sent, ok := r.Request.Context().Value(requestEpoch{}).(uint64)
+			path := r.Request.URL.Path
+			if ok && sent == epoch {
+				if r.StatusCode == 401 || (path == "/api/change-password" && r.StatusCode/100 == 2) {
+					session = ""
+					epoch++
+				} else if path == "/api/login" && r.StatusCode/100 == 2 {
+					for _, c := range r.Cookies() {
+						if c.Name == "sid" {
+							if b, e := hex.DecodeString(c.Value); e == nil && len(b) == 32 {
+								session = c.Value
+							}
+						}
 					}
 				}
 			}
@@ -114,9 +137,6 @@ func main() {
 			if r.Method != "GET" && r.Method != "POST" && r.Method != "DELETE" {
 				http.Error(w, "method", 405)
 				return
-			}
-			if r.URL.Path == "/api/logout" {
-				defer func() { mu.Lock(); session = ""; mu.Unlock() }()
 			}
 			if r.Header.Get("Upgrade") != "" && (r.URL.Path != "/api/chat/live" && r.URL.Path != "/api/visits/live") {
 				http.NotFound(w, r)

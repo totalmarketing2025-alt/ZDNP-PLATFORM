@@ -111,7 +111,7 @@ jobs:
         run: |
           sudo dpkg --add-architecture i386
           sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=15 update -qq
-          sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=15 install -qy --no-install-recommends wine64 wine32:i386 wine xvfb xauth fonts-wine fonts-dejavu-core > /tmp/apt.log
+          sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=15 install -qy --no-install-recommends wine64 wine32:i386 wine gcc-mingw-w64-i686-posix xvfb xauth fonts-wine fonts-dejavu-core > /tmp/apt.log
       - name: Verify both Windows architectures
         env:
           WINEARCH: ${{ matrix.arch }}
@@ -125,6 +125,19 @@ jobs:
           wineboot -i
           winecfg -v win7
           wine cmd /c ver |grep -F '6.1.7601'
+          cat > capture.c <<'C'
+          #include <stdio.h>
+          #include <string.h>
+          int main(int n, char **a) {
+            if(n!=2 || strncmp(a[1],"http://127.0.0.1:",17))return 1;
+            FILE *f=fopen("C:\\view.txt","w");if(!f)return 2;
+            fputs(a[1],f);fclose(f);return 0;
+          }
+          C
+          i686-w64-mingw32-gcc-posix capture.c -o "$WINEPREFIX/drive_c/capture.exe"
+          wine reg add 'HKCR\http\shell\open\command' /ve /d 'C:\capture.exe "%1"' /f
+          wine reg add 'HKCU\Software\Classes\http\shell\open\command' /ve /d 'C:\capture.exe "%1"' /f
+          wine reg add 'HKCU\Software\Classes\http' /v 'URL Protocol' /d '' /f
           app="$WINEPREFIX/drive_c/ЗДНП Test"
           for n in 1 2; do
             timeout 100 wine ./*.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- '/DIR=C:\ЗДНП Test' "/LOG=C:\\install$n.log"
@@ -138,6 +151,37 @@ jobs:
             echo "Self-test $rc"
             test "$rc" = "$EXPECT"
           done
+          wine "$app/ZDNP.exe" &
+          pid=$!
+          for i in {1..35}; do test -s "$WINEPREFIX/drive_c/view.txt" && break; sleep 1; done
+          curl -sS -o /dev/null -w 'Production control response %{http_code}\n' https://zdnp-e-podnesoci-app-api.totalmarketing2025.workers.dev/api/health
+          npm install playwright-core --no-audit --no-fund --ignore-scripts
+          node <<'JS'
+          const {chromium}=require('playwright-core'),fs=require('fs');
+          (async()=>{
+            const base=fs.readFileSync(process.env.WINEPREFIX+'/drive_c/view.txt','utf8').trim();
+            if(!/^http:\/\/127\.0\.0\.1:\d+\/[a-f0-9]{64}\/$/.test(base))throw Error('invalid local URL');
+            const b=await chromium.launch({channel:'chrome'});
+            try{
+              const page=await b.newPage();
+              await page.goto(base);
+              await page.waitForTimeout(3500);
+              for(const path of ['state','api/health','api/me','api/profile','api/requests','api/visits','api/visit-bookings','api/chat/conversations','api/notifications','api/request-analytics','api/system/backup']){
+                const result=await page.evaluate(async p=>{
+                  const r=await fetch('./'+p,{signal:AbortSignal.timeout(30000)});
+                  const j=await r.json().catch(()=>({}));
+                  return [r.status,r.headers.get('content-type'),r.headers.get('cf-mitigated'),p==='api/health'?j.service==='zdnp-e-podnesoci-app-api'&&j.ok&&j.requestRetention==='permanent':true]
+                },path);
+                console.log(path,JSON.stringify(result));
+                if(result[0]!==(['state','api/health'].includes(path)?200:401)||!result[3])throw Error('status mismatch');
+              }
+            }finally{await b.close()}
+          })().catch(e=>{console.error(e.message);process.exit(1)});
+          JS
+          echo "PASS read-only production checks $WINEARCH"
+          wine taskkill /F /IM ZDNP.exe
+          wait "$pid" || true
+          sleep 2
           timeout 90 wine "$app/unins000.exe" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART '/LOG=C:\remove.log'
           sleep 5
           test ! -e "$app/ZDNP.exe"
