@@ -1,0 +1,71 @@
+name: ZDNP Win7 SP1 x64 candidate
+on:
+  workflow_dispatch:
+  push:
+    branches: [build/zdnp-win7-033]
+    paths: ['compat/win7/**', '.github/workflows/zdnp-win7.yml']
+permissions:
+  contents: read
+jobs:
+  windows:
+    timeout-minutes: 30
+    runs-on: windows-2022
+    defaults:
+      run:
+        working-directory: apps/e-podnesoci
+    steps:
+      - uses: actions/checkout@v5
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.16.9'
+          cache: true
+      - run: python ../../compat/win7/prepare.py
+      - name: Generate Windows platform files
+        run: flutter create --project-name zdnp_e_podnesoci --platforms=windows,android .
+      - run: flutter pub get
+      - name: Generate and verify branded Windows launcher icon
+        shell: pwsh
+        run: |
+          $icon = "windows/runner/resources/app_icon.ico"
+          $before = (Get-FileHash $icon).Hash
+          dart run flutter_launcher_icons
+          if ($LASTEXITCODE -ne 0) { throw "Icon generation failed." }
+          if ((Get-FileHash $icon).Hash -eq $before) { throw "Default Windows icon was not replaced." }
+      - name: Configure branded Windows runner
+        shell: pwsh
+        run: ./scripts/configure-windows-runner.ps1
+      - run: flutter analyze --no-fatal-infos --no-fatal-warnings
+      - run: flutter test
+      - name: Build Windows release
+        run: flutter build windows --release
+      - name: Install Inno Setup
+        run: choco install innosetup --no-progress -y
+      - name: Download and verify Microsoft Visual C++ runtime
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path installer | Out-Null
+          $runtime = Join-Path (Get-Location) "installer/vc_redist.x64.exe"
+          Invoke-WebRequest -Uri "https://aka.ms/vs/16/release/vc_redist.x64.exe" -OutFile $runtime
+          $signature = Get-AuthenticodeSignature -FilePath $runtime
+          if ($signature.Status -ne "Valid" -or $signature.SignerCertificate.Subject -notmatch "Microsoft Corporation") {
+            throw "The downloaded Visual C++ runtime signature is not valid or is not from Microsoft."
+          }
+      - name: Build and smoke-test Windows installer
+        shell: pwsh
+        run: |
+          $iscc = Get-ChildItem "C:/Program Files (x86)/Inno Setup */ISCC.exe" | Sort-Object FullName | Select-Object -Last 1
+          if ($null -eq $iscc) { throw "Inno Setup compiler (ISCC.exe) was not found." }
+          $version = (Select-String -Path pubspec.yaml -Pattern '^version:\s*(.+)$').Matches[0].Groups[1].Value.Trim()
+          $define = '/DAppVersion="' + $version + '"'
+          & $iscc.FullName $define "installer.iss"
+          if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed with exit code $LASTEXITCODE." }
+          python ./scripts/verify-windows-icons.py windows/runner/resources/app_icon.ico build/windows/x64/runner/Release/zdnp_e_podnesoci.exe build/installer/ZDNP-ePodnesoci-0.3.3-Win7-SP1-x64.exe
+          if ($LASTEXITCODE -ne 0) { throw "Windows embedded icon verification failed." }
+          ./scripts/smoke-test-installer.ps1 -InstallerPattern 'build/installer/ZDNP-ePodnesoci-0.3.3-Win7-SP1-x64.exe'
+      - uses: actions/upload-artifact@v6
+        with:
+          name: ZDNP-0.3.3-Win7-SP1-x64-candidate
+          path: apps/e-podnesoci/build/installer/*.exe
+          if-no-files-found: error
+
