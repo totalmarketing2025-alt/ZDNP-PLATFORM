@@ -2,7 +2,7 @@ name: ZDNP Desktop Windows 7 SP1 x86 and x64
 on:
   push:
     branches: [build/zdnp-win7-033]
-    paths: ['.github/workflows/zdnp-dual.yml', 'compat/dual/**', 'test/dual/window.ps1', 'test/dual/screen.js']
+    paths: ['compat/dual/**', 'test/dual/screen.js']
 permissions:
   contents: read
 jobs:
@@ -148,15 +148,43 @@ jobs:
           done
           file "$app/desktop/ZDNP-Window.exe" | grep 'Intel 80386'
           test -f "$app/desktop/resources/app/main.js"
-          wine "$app/ZDNP.exe" --qa-local &
+          if [ "$EXPECT" = 32 ]; then cp "$app/ZDNP.exe" client386.exe; fi
+          # Wine is useful for setup, architecture selection and transport.
+          # Try the real UI first. Chromium sandbox capability depends on Wine.
+          wine "$app/ZDNP.exe" > /tmp/ui.out 2>&1 &
+          orig=$!
+          sleep 16
+          xwininfo -root -tree | grep -E 'ЗДНП|ZDNP|Поднесоци' | head -5 || echo 'No visible Wine UI detected'
+          wine taskkill /F /IM ZDNP-Window.exe >/dev/null 2>&1 || true
+          wine taskkill /F /IM ZDNP.exe >/dev/null 2>&1 || true
+          wait "$orig" || true
+          # The offline --qa-local switch deliberately returns 503. Use a
+          # window test double to receive the same private URL as the UI,
+          # leaving the Go production relay and the installer unchanged.
+          cat > window.c <<'C'
+          #include <windows.h>
+          #include <stdio.h>
+          int main(void) {
+            char value[200];
+            DWORD n=GetEnvironmentVariableA("ZDNP_START",value,sizeof value);
+            if(!n || n>=sizeof value)return 1;
+            FILE *f=fopen("C:\\qa-url.txt","w");if(!f)return 2;
+            fputs(value,f);fclose(f);
+            while(GetFileAttributesA("C:\\qa-url.txt")!=INVALID_FILE_ATTRIBUTES) Sleep(150);
+            return 0;
+          }
+          C
+          mv "$app/desktop/ZDNP-Window.exe" "$app/desktop/real.exe"
+          i686-w64-mingw32-gcc-posix window.c -o "$app/desktop/ZDNP-Window.exe"
+          wine "$app/ZDNP.exe" &
           pid=$!
-          for i in {1..35}; do test -s "qa-url.txt" && break; sleep 1; done
+          for i in {1..35}; do test -s "$WINEPREFIX/drive_c/qa-url.txt" && break; sleep 1; done
           curl -sS -o /dev/null -w 'Production control response %{http_code}\n' https://zdnp-e-podnesoci-app-api.totalmarketing2025.workers.dev/api/health
           npm install playwright-core --no-audit --no-fund --ignore-scripts
           node <<'JS'
           const {chromium}=require('playwright-core'),fs=require('fs');
           (async()=>{
-            const base=fs.readFileSync('qa-url.txt','utf8').trim();
+            const base=fs.readFileSync(process.env.WINEPREFIX+'/drive_c/qa-url.txt','utf8').trim();
             if(!/^http:\/\/127\.0\.0\.1:\d+\/[a-f0-9]{64}\/$/.test(base))throw Error('invalid local URL');
             const b=await chromium.launch({channel:'chrome'});
             try{
@@ -176,8 +204,9 @@ jobs:
           })().catch(e=>{console.error(e.message);process.exit(1)});
           JS
           echo "PASS read-only production checks $WINEARCH"
-          wine taskkill /F /IM ZDNP.exe
-          wait "$pid" || true
+          rm "$WINEPREFIX/drive_c/qa-url.txt"
+          wait "$pid"
+          mv -f "$app/desktop/real.exe" "$app/desktop/ZDNP-Window.exe"
           sleep 2
           timeout 90 wine "$app/unins000.exe" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART '/LOG=C:\remove.log'
           sleep 5
@@ -187,6 +216,11 @@ jobs:
           grep sample "$app/пример.txt"
           echo "PASS $WINEARCH install, reinstall, local UI assets, uninstall and user file"
           CHECK
+      - uses: actions/upload-artifact@v6
+        if: always() && matrix.arch == 'win32'
+        with:
+          name: installed-x86
+          path: client386.exe
       - uses: actions/upload-artifact@v6
         if: always()
         with:

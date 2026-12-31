@@ -18,6 +18,12 @@ jobs:
           run-id: 52945016739
           name: ZDNP-Setup-x86-x64
           path: compat/dual/out
+      - uses: actions/download-artifact@v6
+        with:
+          github-token: ${{ github.token }}
+          run-id: 52945774363
+          name: installed-x86
+          path: compat/dual
       - name: Confirm package
         working-directory: compat/dual
         run: |
@@ -39,18 +45,24 @@ jobs:
           $u="$root\unins000.exe"
           $install=Start-Process $setup -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /SP- /NORESTART /DIR="C:\ZDNP Test"' -Wait -PassThru
           if ($install.ExitCode) {throw "install"}
-          $env:ZDNP_RECHECK_X64="yes"
           & ../../test/dual/window.ps1
-          $env:QA_PNG="$pwd\screen.png"
-          Get-Content ../../test/dual/screen.js -Raw | Add-Content "$root\desktop\resources\app\main.js" -Encoding utf8
-          $p=Start-Process $app -WorkingDirectory "$env:TEMP" -PassThru
-          if (!$p.WaitForExit(60000) -or !(Test-Path screen.png)) {throw 'No login page captured'}
+          Get-Content ../../test/dual/verify-health.js -Raw | Add-Content "$root\desktop\resources\app\main.js" -Encoding utf8
+          Copy-Item client386.exe "$root\Launch32.exe"
+          foreach ($client in $app, "$root\Launch32.exe") {
+            $env:QA_PNG="$pwd\screen-"+[IO.Path]::GetFileNameWithoutExtension($client)+'.png'
+            $p=Start-Process $client -WorkingDirectory "$env:TEMP" -PassThru
+            if (!$p.WaitForExit(60000) -or !(Test-Path $env:QA_PNG)) {throw 'No login page captured'}
+            $health=Get-Content "$env:QA_PNG.txt" -Raw
+            Write-Host "Desktop $client $health"
+            if ($health -ne '200 true zdnp-e-podnesoci-app-api 401') {throw 'Unexpected server status'}
+          }
+          Remove-Item "$root\Launch32.exe"
           $remove=Start-Process $u -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait -PassThru
           if ($remove.ExitCode -or (Test-Path $app) -or (Test-Path "$root\desktop\ZDNP-Window.exe")) {throw "removal"}
           Write-Host 'PASS native x64 install, launch and uninstall'
-          python -c "from PIL import Image; im=Image.open('screen.png');assert len(im.getcolors(5000000))>100"
+          python -c "from PIL import Image; im=Image.open('screen-ZDNP.png');assert len(im.getcolors(5000000))>100"
       - uses: actions/upload-artifact@v6
         if: always()
         with:
           name: native-screen
-          path: compat/dual/screen.png
+          path: compat/dual/screen-*.png
