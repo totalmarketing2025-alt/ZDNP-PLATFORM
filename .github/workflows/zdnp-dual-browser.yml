@@ -1,0 +1,66 @@
+name: Installed ZDNP browser login and cleanup
+on:
+  push:
+    branches: [build/zdnp-win7-033]
+    paths: ['.github/workflows/zdnp-dual-browser.yml']
+permissions:
+  actions: read
+  contents: read
+jobs:
+  browser:
+    runs-on: windows-2025
+    timeout-minutes: 8
+    steps:
+      - uses: actions/download-artifact@v6
+        with:
+          github-token: ${{ github.token }}
+          run-id: 52936943394
+          name: ZDNP-Setup-x86-x64
+      - name: Exercise login without a production connection
+        run: |
+          $installer=(Get-Item *.exe).FullName
+          if ((Get-FileHash $installer).Hash -ne 'a30de65a6df922830b0234a972614251137a3078e4a12f6cf163839e616b88fe') {throw 'wrong setup'}
+          $p=Start-Process $installer -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-' -PassThru -Wait
+          $root="$env:LOCALAPPDATA\Programs\ZDNP-Web"
+          if($p.ExitCode -or !(Test-Path "$root\ZDNP.exe")){throw "setup failed"}
+          npm install playwright-core --ignore-scripts --no-audit --no-fund
+          $child=Start-Process "$root\ZDNP.exe" -ArgumentList '--qa-local' -WorkingDirectory "$pwd" -PassThru
+          Start-Sleep 2
+          @'
+          const {chromium}=require('playwright-core');
+          (async()=>{
+            const browser=await chromium.launch({channel:'chrome'});
+            try {
+              const page=await browser.newPage({viewport:{width:1120,height:800}});
+              page.on('pageerror',e=>console.error(e.message));
+              page.on('response',r=>{if (r.url().includes('logo')||r.status()>=400) console.log('Asset',new URL(r.url()).pathname.split('/').pop(),r.status())});
+              await page.goto(require('fs').readFileSync('qa-url.txt','utf8').trim());
+              await page.waitForTimeout(7000);
+              await page.screenshot({path:'start.png'});
+              await page.mouse.click(530,370);
+              await page.keyboard.type('QA-LOCAL');
+              await page.mouse.click(530,447);
+              await page.keyboard.type('demo');
+              await page.waitForTimeout(600);
+              await page.screenshot({path:'input.png'});
+              const response=page.waitForResponse(r=>r.url().endsWith('/api/login'),{timeout:8000});
+              await page.mouse.click(538,520);
+              if((await response).status()!=503)throw Error("local only");
+              await page.waitForTimeout(800);
+              await page.screenshot({path:'retry.png'});
+            }finally{await browser.close()}
+          })().catch(e=>{console.error(e);process.exit(1)});
+          '@ | Set-Content test.cjs
+          node test.cjs
+          $result=$LASTEXITCODE
+          Stop-Process $child.Id -Force
+          $child.WaitForExit()
+          $u=Start-Process "$root\unins000.exe" -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -PassThru -Wait
+          if ($u.ExitCode -or (Test-Path "$root\ZDNP.exe")) {throw "Removal failed"}
+          Write-Host 'PASS default installation and uninstallation'
+          exit $result
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: installed-login
+          path: '*.png'
