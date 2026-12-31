@@ -20,7 +20,7 @@ jobs:
         run: |
           sudo dpkg --add-architecture i386
           sudo apt-get update -qq
-          sudo apt-get install -qy --no-install-recommends wine64 wine32:i386 wine xvfb xauth x11-utils openbox xdotool scrot fonts-dejavu-core libgl1-mesa-dri > /tmp/wine-install.log
+          sudo apt-get install -qy --no-install-recommends wine64 wine32:i386 wine xvfb xauth x11-utils openbox xdotool scrot fonts-dejavu-core fonts-wine fonts-liberation fonts-noto-core imagemagick libgl1-mesa-dri > /tmp/wine-install.log
       - name: Wait for the specific build to pass
         env:
           GH_TOKEN: ${{ github.token }}
@@ -45,9 +45,13 @@ jobs:
           set -eu
           export WINEPREFIX="$RUNNER_TEMP/zdnp-wine"
           sha256sum *.exe
-          xvfb-run -a -s "-screen 0 1440x900x24" bash -eu <<'CHECK'
+          xvfb-run -a -s "-screen 0 1440x900x24 -dpi 96" bash -eu <<'CHECK'
           openbox >/tmp/wm.log 2>&1 &
           wineboot -i
+          wine reg add 'HKCU\Control Panel\Desktop' /v LogPixels /t REG_DWORD /d 96 /f
+          wine reg add 'HKCU\Software\Wine\Fonts\Replacements' /v 'Segoe UI' /d 'Noto Sans' /f
+          cp /usr/share/fonts/truetype/noto/NotoSans-{Regular,Bold}.ttf "$WINEPREFIX/drive_c/windows/Fonts/"
+          wineboot -u
           winecfg -v win7
           wine cmd /c ver | tee version.txt
           grep '6.1' version.txt
@@ -67,7 +71,7 @@ jobs:
           grep '^PASS ' "$WINEPREFIX/drive_c/result.txt"
           wait "$pid"
           for mode in normal software; do
-            if [ "$mode" = software ]; then export WINEDLLOVERRIDES="mscoree,mshtml,d3d11,d3d9="; fi
+            if [ "$mode" = software ]; then export WINEDLLOVERRIDES="mscoree,mshtml,d3d11="; fi
             wine "$app/zdnp_e_podnesoci.exe" &
             main=$!
             sleep 14
@@ -84,6 +88,11 @@ jobs:
           sleep 4
           test ! -e "$app/zdnp_e_podnesoci.exe"
           CHECK
+          for f in normal.png normal-input.png software.png software-input.png; do
+            convert "$f" -crop 800x600+300+140 -format '%f %k colors %m %[mean]\n' info:
+          done
+          test "$(convert normal.png -crop 800x600+300+140 -format '%k' info:)" -gt 20
+          ! cmp -s normal.png normal-input.png
       - if: always()
         uses: actions/upload-artifact@v6
         with:
