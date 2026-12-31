@@ -10,7 +10,13 @@ if (!(Test-Path -LiteralPath $link) -or (Test-Path -LiteralPath $oldLink)) {
     throw "Upgrade must create '$link' and remove '$oldLink'"
 }
 $shell = New-Object -ComObject WScript.Shell
-$shortcut = $shell.CreateShortcut($link)
+# Old WScript on an English runner cannot read non-ANSI .lnk paths.
+# Read a byte-for-byte copy and still launch the original Unicode shortcut.
+$probe = Join-Path $env:TEMP 'zdnp-check.lnk'
+Copy-Item -LiteralPath $link -Destination $probe
+$shortcut = $shell.CreateShortcut($probe)
+Write-Host "Target: $($shortcut.TargetPath) Arguments: $($shortcut.Arguments)"
+Remove-Item -LiteralPath $probe
 if ($shortcut.TargetPath -ne "$root\ZDNP.exe" -or $shortcut.Arguments) {
     throw "Wrong desktop shortcut: '$($shortcut.TargetPath)' '$($shortcut.Arguments)'"
 }
@@ -59,6 +65,7 @@ function Test-ZdnpLaunch([string]$entry, [string]$launcher) {
 }
 
 Test-ZdnpLaunch $link "$root\ZDNP.exe"
+if ($env:ZDNP_RECHECK_X64 -eq 'yes') {return}
 $client32 = Join-Path $root 'Launch32.exe'
 Copy-Item -LiteralPath '.\client386.exe' -Destination $client32
 try { Test-ZdnpLaunch $client32 $client32 }

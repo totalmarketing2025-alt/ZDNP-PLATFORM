@@ -1,0 +1,56 @@
+name: Verify the published candidate installer shortcut on Windows
+on:
+  push:
+    branches: [build/zdnp-win7-033]
+    paths: ['.github/workflows/zdnp-r3-link.yml', 'test/dual/window.ps1']
+permissions:
+  actions: read
+  contents: read
+jobs:
+  window:
+    runs-on: windows-2022
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v6
+        with:
+          github-token: ${{ github.token }}
+          run-id: 52945016739
+          name: ZDNP-Setup-x86-x64
+          path: compat/dual/out
+      - name: Confirm package
+        working-directory: compat/dual
+        run: |
+          if ((Get-FileHash (Get-Item out/*.exe).FullName).Hash -ne 'bb3120f2456502cb542529b7cb93eebfc4ae0371a2ddb7f033baeb600e673682') {throw 'r3 hash'}
+          python -m pip install pillow -q
+      - name: Upgrade the released Win7 version
+        working-directory: compat/dual
+        run: |
+          curl.exe -fsSL --retry 3 'https://github.com/totalmarketing2025-alt/ZDNP-PLATFORM/releases/download/win7-v0.3.3-r2/ZDNP-ePodnesoci-0.3.3-r2-Win7-x86-x64.exe' -o old.exe
+          if ((Get-FileHash old.exe).Hash -ne '1677264803dd29def7e652bde91636d231ea2a8218db60e647039bead2a01001') {throw 'unexpected r2 file'}
+          $p=Start-Process .\old.exe -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /SP- /NORESTART /DIR="C:\ZDNP Test"' -Wait -PassThru
+          if ($p.ExitCode) {throw "r2 install"}
+      - name: Test on native Windows x64
+        working-directory: compat/dual
+        run: |
+          $setup=(Get-Item out/*.exe).FullName
+          $root="C:\ZDNP Test"
+          $app="$root\ZDNP.exe"
+          $u="$root\unins000.exe"
+          $install=Start-Process $setup -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /SP- /NORESTART /DIR="C:\ZDNP Test"' -Wait -PassThru
+          if ($install.ExitCode) {throw "install"}
+          $env:ZDNP_RECHECK_X64="yes"
+          & ../../test/dual/window.ps1
+          $env:QA_PNG="$pwd\screen.png"
+          Get-Content ../../test/dual/screen.js -Raw | Add-Content "$root\desktop\resources\app\main.js" -Encoding utf8
+          $p=Start-Process $app -WorkingDirectory "$env:TEMP" -PassThru
+          if (!$p.WaitForExit(60000) -or !(Test-Path screen.png)) {throw 'No login page captured'}
+          $remove=Start-Process $u -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait -PassThru
+          if ($remove.ExitCode -or (Test-Path $app) -or (Test-Path "$root\desktop\ZDNP-Window.exe")) {throw "removal"}
+          Write-Host 'PASS native x64 install, launch and uninstall'
+          python -c "from PIL import Image; im=Image.open('screen.png');assert len(im.getcolors(5000000))>100"
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: native-screen
+          path: compat/dual/screen.png
