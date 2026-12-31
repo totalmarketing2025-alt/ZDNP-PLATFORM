@@ -1,0 +1,38 @@
+name: Publish verified Windows 7 r2 installer
+on:
+  push:
+    branches: [build/zdnp-win7-033]
+    paths: ['.github/workflows/zdnp-win7-publish-r2.yml']
+permissions:
+  actions: read
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/download-artifact@v6
+        with:
+          github-token: ${{ github.token }}
+          run-id: 52938723277
+          name: ZDNP-Setup-x86-x64
+          path: input
+      - name: Verify, release and download
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          tag=win7-v0.3.3-r2
+          file=ZDNP-ePodnesoci-0.3.3-r2-Win7-x86-x64.exe
+          sha=1677264803dd29def7e652bde91636d231ea2a8218db60e647039bead2a01001
+          cp input/*.exe "$file"
+          echo "$sha  $file" | sha256sum -c -
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            gh release create "$tag" "$file" --target bab90e0ee2fd73e6ab232ef0736476086804eefb --prerelease --latest=false --title 'ЗДНП е-Поднесоци 0.3.3 r2 • Windows 7 SP1 x86 / x64' --notes "Еден инсталер за 32 и 64 бита. Потребен е прелистувач. Проверено со Wine и Windows Server 2022. Нема тест на физички Windows 7 или Authenticode потпис. SHA-256: $sha"
+          fi
+          url=$(gh release view "$tag" --json assets -q '.assets[].url' | grep -F "/$file$")
+          echo "$url"
+          gh release download "$tag" -p "$file" -D check
+          cmp "$file" "check/$file"
+          echo "PASS $url"
