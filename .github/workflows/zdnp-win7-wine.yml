@@ -1,0 +1,79 @@
+name: ZDNP installer on Wine in Windows 7 mode
+on:
+  push:
+    branches: [build/zdnp-win7-033]
+    paths: ['.github/workflows/zdnp-win7-wine.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  compatibility:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    env:
+      WINEDEBUG: -all,err+module
+      WINEDLLOVERRIDES: mscoree,mshtml=
+      LIBGL_ALWAYS_SOFTWARE: "1"
+    steps:
+      - name: Prepare Wine and virtual display
+        run: |
+          sudo dpkg --add-architecture i386
+          sudo apt-get update -qq
+          sudo apt-get install -qy --no-install-recommends wine64 wine32:i386 wine xvfb xauth x11-utils scrot fonts-dejavu-core libgl1-mesa-dri > /tmp/wine-install.log
+      - name: Wait for the specific build to pass
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for i in {1..40}; do
+            status=$(gh api repos/$GITHUB_REPOSITORY/actions/runs/52931564011 --jq '.conclusion // .status')
+            case "$status" in
+              success) exit 0 ;;
+              in_progress|queued|pending) sleep 15 ;;
+              *) echo "$status"; exit 1 ;;
+            esac
+          done
+          exit 1
+      - name: Fetch tested candidate from the Windows job
+        uses: actions/download-artifact@v6
+        with:
+          github-token: ${{ github.token }}
+          run-id: 52931564011
+          name: ZDNP-0.3.3-Win7-SP1-x64-candidate
+      - name: Check setup, installed app, background and uninstaller
+        run: |
+          set -eu
+          export WINEPREFIX="$RUNNER_TEMP/zdnp-wine"
+          sha256sum *.exe
+          xvfb-run -a -s "-screen 0 1440x900x24" bash -eu <<'CHECK'
+          wineboot -i
+          winecfg -v win7
+          wine cmd /c ver | tee version.txt
+          grep '6.1' version.txt
+          timeout 180 wine ./*.exe /VERYSILENT /SUPPRESSMSGBOXES /SP- /NORESTART '/DIR=C:\ZDNP' '/LOG=C:\setup.log'
+          app="$WINEPREFIX/drive_c/ZDNP"
+          test -s "$app/zdnp_e_podnesoci.exe"
+          export ZDNP_SMOKE_RESULT='C:\result.txt'
+          timeout 70 wine "$app/zdnp_e_podnesoci.exe" --ci-smoke-background &
+          pid=$!
+          for i in {1..40}; do
+            if test -s "$WINEPREFIX/drive_c/result.txt"; then break; fi
+            sleep 1
+          done
+          xwininfo -root -tree | tee windows.txt
+          scrot desktop.png
+          grep '^PASS ' "$WINEPREFIX/drive_c/result.txt"
+          wait "$pid"
+          timeout 90 wine "$app/unins000.exe" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART
+          sleep 4
+          test ! -e "$app/zdnp_e_podnesoci.exe"
+          CHECK
+      - if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: wine-screen-and-version
+          path: |
+            desktop.png
+            windows.txt
+            version.txt
+            ${{ runner.temp }}/zdnp-wine/drive_c/setup.log
