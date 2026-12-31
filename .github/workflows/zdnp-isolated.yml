@@ -1,0 +1,30 @@
+name: ZDNP isolated worker and Windows transport
+on:
+  push:
+    branches: [build/zdnp-win7-033]
+    paths: ['.github/workflows/zdnp-isolated.yml','test/dual/roundtrip.mjs']
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: windows-2022
+    timeout-minutes: 9
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.20.14'
+          cache: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Local SQLite Worker suite
+        working-directory: cloudflare-e-podnesoci-app
+        run: npm test
+      - name: Exercise x86 then x64 Windows builds without live records
+        run: |
+          foreach ($arch in '386','amd64') {
+            $env:GOARCH=$arch
+            node --experimental-sqlite test/dual/roundtrip.mjs
+            if ($LASTEXITCODE) {exit 1}
+          }
