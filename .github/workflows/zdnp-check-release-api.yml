@@ -1,0 +1,77 @@
+name: Check released Windows clients against public production routes
+on:
+  push:
+    branches: [build/zdnp-win7-033]
+    paths: ['.github/workflows/zdnp-check-release-api.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [win32,win64]
+    steps:
+      - uses: actions/download-artifact@v6
+        with:
+          github-token: ${{ github.token }}
+          run-id: 52936943394
+          name: ZDNP-Setup-x86-x64
+      - name: Install Wine with a test URL handler
+        run: |
+          echo "a30de65a6df922830b0234a972614251137a3078e4a12f6cf163839e616b88fe  $(echo *.exe)" | sha256sum -c -
+          sudo dpkg --add-architecture i386
+          sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=15 update -qq
+          sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=15 install -qy --no-install-recommends wine64 wine32:i386 wine xvfb xauth fonts-wine fonts-dejavu-core gcc-mingw-w64-i686-posix >/tmp/apt.log
+      - name: Test installed executable with read-only requests
+        env:
+          WINEARCH: ${{ matrix.arch }}
+          WINEDLLOVERRIDES: mscoree,mshtml=
+          WINEDEBUG: -all,err+module
+        run: |
+          export WINEPREFIX="$RUNNER_TEMP/zdnp"
+          xvfb-run -a bash -eu <<'CHECK'
+          wineboot -i
+          winecfg -v win7
+          wine cmd /c ver |grep -F '6.1.7601'
+          cat > capture.c <<'C'
+          #include <stdio.h>
+          #include <string.h>
+          int main(int n, char **a) {
+            if(n!=2 || strncmp(a[1],"http://127.0.0.1:",17))return 1;
+            FILE *f=fopen("C:\\view.txt","w");if(!f)return 2;
+            fputs(a[1],f);fclose(f);return 0;
+          }
+          C
+          i686-w64-mingw32-gcc-posix capture.c -o "$WINEPREFIX/drive_c/capture.exe"
+          wine reg add 'HKCR\http\shell\open\command' /ve /d 'C:\capture.exe "%1"' /f
+          wine reg add 'HKCU\Software\Classes\http\shell\open\command' /ve /d 'C:\capture.exe "%1"' /f
+          wine reg add 'HKCU\Software\Classes\http' /v 'URL Protocol' /d '' /f
+          timeout 100 wine ./*.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- '/DIR=C:\ZDNP'
+          app="$WINEPREFIX/drive_c/ZDNP"
+          file "$app/ZDNP.exe"
+          wine "$app/ZDNP.exe" &
+          pid=$!
+          trap 'kill "$pid" || true' EXIT
+          for i in {1..35}; do test -s "$WINEPREFIX/drive_c/view.txt" && break; sleep 1; done
+          python3 - <<'PY'
+          import json,os,pathlib,re,urllib.request,urllib.error
+          base=pathlib.Path(os.environ['WINEPREFIX'],'drive_c/view.txt').read_text().strip()
+          assert re.fullmatch(r'http://127\.0\.0\.1:\d+/[a-f0-9]{64}/',base)
+          for suffix in ['state','api/health','api/me','api/profile','api/requests','api/visits','api/visit-bookings','api/chat/conversations','api/notifications','api/request-analytics','api/system/backup']:
+            try:
+              with urllib.request.urlopen(base+suffix,timeout=35) as r:
+                code=r.status
+                if suffix=='api/health':
+                  j=json.load(r)
+                  assert j.get('ok') and j['service']=='zdnp-e-podnesoci-app-api' and j['requestRouting']=='purpose-v1' and j['requestRetention']=='permanent'
+                if suffix=='state': assert json.load(r)['active']==False
+            except urllib.error.HTTPError as e:code=e.code
+            print(suffix,code,flush=True)
+            assert code==(200 if suffix in ('state','api/health') else 401)
+          PY
+          echo "PASS read-only production checks $WINEARCH"
+          CHECK
