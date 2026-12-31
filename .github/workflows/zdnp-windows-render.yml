@@ -1,0 +1,61 @@
+name: ZDNP Windows login rendering
+on:
+  push:
+    branches: [build/zdnp-win7-033]
+    paths: ['.github/workflows/zdnp-windows-render.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  render:
+    runs-on: windows-2022
+    timeout-minutes: 8
+    steps:
+      - uses: actions/download-artifact@v6
+        with:
+          github-token: ${{ github.token }}
+          run-id: 52931564011
+          name: ZDNP-0.3.3-Win7-SP1-x64-candidate
+      - name: Capture application window in disposable Windows environment
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Add-Type -AssemblyName System.Drawing
+          Add-Type @'
+          using System;
+          using System.Runtime.InteropServices;
+          public class Window {
+            [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr hwnd,IntPtr hdc,uint flag);
+            [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hwnd,int state);
+            [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h,IntPtr z,int x,int y,int w,int height,uint flags);
+          }
+          '@
+          $setup = (Get-Item *.exe).FullName
+          if ((Get-FileHash $setup).Hash -ne 'd6755d36b623e9c5aa2af2676c59fd5f2f4c94488949a1ff9926bc36dfc2e00c') {throw 'Wrong package'}
+          $install = Start-Process $setup -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /DIR=C:\ZDNP' -Wait -PassThru
+          if ($install.ExitCode) {throw 'Install failed'}
+          $p = Start-Process C:\ZDNP\zdnp_e_podnesoci.exe -PassThru
+          Start-Sleep 10
+          $p.Refresh()
+          $h = $p.MainWindowHandle
+          if (!$h) {throw 'Missing main window'}
+          [Window]::ShowWindow($h,9)
+          [Window]::SetWindowPos($h,[IntPtr]::Zero,0,0,1000,720,64)
+          Start-Sleep 4
+          $bmp = [Drawing.Bitmap]::new(1000,720)
+          $g = [Drawing.Graphics]::FromImage($bmp)
+          $dc = $g.GetHdc()
+          try { [Window]::PrintWindow($h,$dc,2) } finally { $g.ReleaseHdc($dc) }
+          $bmp.Save("$pwd/login.png")
+          $colors = [Collections.Generic.HashSet[int]]::new()
+          for ($x=300;$x -lt 700;$x+=3) { for ($y=100;$y -lt 620;$y+=3) { [void]$colors.Add($bmp.GetPixel($x,$y).ToArgb()) } }
+          $bmp.Dispose()
+          $g.Dispose()
+          Stop-Process -Id $p.Id -Force
+          Write-Host "Distinct sampled colors: $($colors.Count)"
+          if ($colors.Count -lt 20) { throw 'No usable capture from this runner' }
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: native-window
+          path: login.png
