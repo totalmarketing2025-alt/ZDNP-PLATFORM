@@ -10,7 +10,17 @@ const root=new URL('../../',import.meta.url);
 const backend=new URL('cloudflare-e-podnesoci-app/',root);
 const fixture=readFileSync(new URL('test/user-creation.test.mjs',backend),'utf8').split('async function send(')[0].replace('../src/worker.js', new URL('src/worker.js',backend).href);
 const {makeStore}=await import('data:text/javascript;base64,'+Buffer.from(fixture+'\nexport {makeStore};').toString('base64'));
-const store=makeStore();
+const useCloud=process.env.ZDNP_LOCAL_WORKER==='yes';
+const store=useCloud?null:makeStore();
+const mf=useCloud?new (await import('miniflare')).Miniflare({
+  modules:true,script:readFileSync(new URL('src/worker.js',backend),'utf8'),
+  host:'127.0.0.1',port:0,compatibilityDate:'2026-11-29',
+  bindings:{NGAD_LOGIN_PASSWORD:'simulation-admin-password-123456'},
+  durableObjects:{APP_STORE:{className:'EPodnesociStore',useSQLite:true}},
+  durableObjectsPersist:false
+}):null;
+const sockets=[];
+
 const tmp=mkdtempSync(join(tmpdir(),'zdnp-'));
 const kids=[];
 const server=createServer(async(req,res)=>{
@@ -20,7 +30,8 @@ const server=createServer(async(req,res)=>{
 });
 server.listen(0,'127.0.0.1');await once(server,'listening');
 try {
- const address='http://127.0.0.1:'+server.address().port;
+ const address=useCloud?(await mf.ready).origin:'http://127.0.0.1:'+server.address().port;
+ assert(/^http:\/\/127\.0\.0\.1:\d+$/.test(address));
  const code=readFileSync(new URL('compat/dual/main.go',root),'utf8').replace(/const api = "https:[^"]+"/,'const api = "'+address+'"');
  assert(code.includes('const api = "'+address+'"'));assert(!code.includes('workers.dev'));
  writeFileSync(join(tmp,'main.go'),code);
@@ -44,7 +55,7 @@ try {
    const endpoint=(await Promise.race([once(ch.stdout,'data'),once(ch,'exit').then(()=>{throw Error('gateway exited early')})]))[0].toString().trim();
    assert(endpoint.startsWith('http://127.0.0.1:'));
    if(browser)return endpoint;
-   return async (path,body,expected=200,method=body?'POST':'GET')=>{
+   const invoke=async (path,body,expected=200,method=body?'POST':'GET')=>{
      const h={'Origin':new URL(endpoint).origin};
      const form=body instanceof FormData;
      if(body&&!form)h['Content-Type']='application/json';
@@ -53,6 +64,17 @@ try {
      if(!r.headers.get('content-type')?.includes('json')){assert.equal(r.status,expected);return Buffer.from(await r.arrayBuffer());}
      const j=await r.json();assert.equal(r.status,expected,path+' '+JSON.stringify(j).slice(0,160));return j;
    };
+   invoke.open=async path=>{
+     const {default:WS}=await import('ws');
+     const socket=new WS(endpoint.replace('http:','ws:')+path,{origin:new URL(endpoint).origin,handshakeTimeout:10000});
+     sockets.push(socket);
+     await once(socket,'open');
+     const echo=once(socket,'message',{signal:AbortSignal.timeout(10000)});
+     socket.send('ping');
+     assert.equal((await echo)[0].toString(),'pong');
+     return socket;
+   };
+   return invoke;
  }
  const admin=await client();
  await admin('api/login',{username:'NGAD',password:'simulation-admin-password-123456'});
@@ -87,15 +109,33 @@ try {
  console.log('PASS two request routes, realization, search, analytics, notifications and observer restrictions');
  const date=new Date(Date.now()+2*86400000);while(date.getUTCDay()!==6)date.setUTCDate(date.getUTCDate()+1);
  const day=date.toISOString().slice(0,10);
+ const liveVisit=useCloud?await staff.open('api/visits/live'):null;
+ const change=useCloud?once(liveVisit,'message',{signal:AbortSignal.timeout(15000)}):null;
  const {booking}=await visitation('api/visit-bookings',{date:day,groupNumber:2,bookingName:'QA Visitor',bookingIdNumber:'000123456',visitedPersonName:'QA Person',sector:'Зграда (затворено)',wing:'1',oneTimeVisit:true},201);
  assert.equal(booking.tableNumber,1);
+ if(useCloud){
+   const notice=JSON.parse((await change)[0]);
+   assert.equal(notice.type,'visits.changed');assert.equal(notice.id,booking.id);
+   liveVisit.close();
+   const again=await staff.open('api/visits/live');again.close();
+   console.log('PASS real local Durable Object visit broadcast + reconnect',arch);
+ }
  assert((await staff('api/visit-bookings?from='+day+'&to='+day)).bookings.some(b=>b.id===booking.id));
  await visitation('api/visit-bookings/'+booking.id,{},200,'DELETE');
  console.log('PASS shared visits create/read/delete');
  const group=await staff('api/chat/conversations',{type:'group',title:'QA Група'},201);
  const path='api/chat/conversations/'+group.id;
  await director(path+'/join',{});
+ const liveChat=useCloud?await director.open('api/chat/live'):null;
+ const posted=useCloud?once(liveChat,'message',{signal:AbortSignal.timeout(15000)}):null;
  await staff(path+'/messages',{body:'Тест Çështje'},201);
+ if(useCloud){
+   const notice=JSON.parse((await posted)[0]);
+   assert.equal(notice.type,'message');assert.equal(notice.conversationId,group.id);
+   liveChat.close();
+   const again=await director.open('api/chat/live');again.close();
+   console.log('PASS real local Durable Object chat broadcast + reconnect',arch);
+ }
  assert((await director(path+'/messages')).messages.some(m=>m.body==='Тест Çështje'));
  const form=new FormData();form.append('caption','QA');form.append('file',new Blob(['local file only'],{type:'text/plain'}),'qa.txt');
  const sent=await staff(path+'/attachments',form,201);
@@ -134,4 +174,4 @@ try {
  await admin('api/system/backup');
  await admin('api/logout',{});assert.equal((await admin('state')).active,false);await admin('api/me',undefined,401);
  console.log('PASS backup status and logout;',count,'requests');
-} finally { await Promise.all(kids.map(async k=>{if(k.exitCode===null&&k.signalCode===null){const gone=once(k,'exit');k.kill();await gone;}}));server.closeAllConnections();server.close();rmSync(tmp,{recursive:true,force:true,maxRetries:5}); }
+} finally { for(const ws of sockets)ws.terminate(); if(mf)await mf.dispose(); await Promise.all(kids.map(async k=>{if(k.exitCode===null&&k.signalCode===null){const gone=once(k,'exit');k.kill();await gone;}}));server.closeAllConnections();server.close();rmSync(tmp,{recursive:true,force:true,maxRetries:5}); }

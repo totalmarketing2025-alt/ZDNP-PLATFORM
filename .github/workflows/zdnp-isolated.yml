@@ -33,13 +33,14 @@ jobs:
           if ((Get-FileHash $setup).Hash -ne '1677264803dd29def7e652bde91636d231ea2a8218db60e647039bead2a01001') {throw 'package mismatch'}
           $p=Start-Process $setup -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /SP- /NORESTART' -PassThru -Wait
           if ($p.ExitCode){throw 'setup failed'}
-          npm install playwright-core --ignore-scripts --no-audit --no-fund
+          npm install playwright-core miniflare@4 ws@8 --no-audit --no-fund
       - name: Exercise x86 then x64 Windows builds without live records
         run: |
           $root="$env:LOCALAPPDATA\Programs\ZDNP-Web"
           $launcher=Start-Process "$root\ZDNP.exe" -WorkingDirectory "$pwd" -ArgumentList '--qa-local' -PassThru
           Start-Sleep 2
           $env:ZDNP_BROWSER_TEST='yes'
+          $env:ZDNP_LOCAL_WORKER='yes'
           foreach ($arch in '386','amd64') {
             $env:GOARCH=$arch
             node --experimental-sqlite test/dual/roundtrip.mjs
