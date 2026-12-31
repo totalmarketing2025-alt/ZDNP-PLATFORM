@@ -89,10 +89,11 @@ jobs:
               scrot compact.png
               xdotool windowminimize "$id"
               sleep 1
-              xdotool windowactivate "$id"
-              sleep 2
-              scrot restore.png
+              xwininfo -id "$id" | grep 'Map State:'
               timeout 20 wine "$exe"
+              sleep 4
+              xwininfo -id "$id" | grep 'Map State: IsViewable'
+              scrot restore.png
               kill -0 "$pid"
               echo "PASS duplicate launch"
             fi
@@ -116,6 +117,21 @@ jobs:
             test "$colors" -gt 50
           done
           if cmp -s launch-1.png typing.png; then exit 1; fi
+      - name: Confirm the x64 package rejects a 32-bit Win7 profile
+        if: always() && matrix.dpi == 96
+        run: |
+          export WINEARCH=win32 WINEPREFIX="$RUNNER_TEMP/zdnp-x86"
+          xvfb-run -a bash -eu <<'X86'
+          wineboot -i
+          winecfg -v win7
+          wine cmd /c ver
+          rc=0
+          timeout 90 wine ./*.exe /VERYSILENT /SP- /NORESTART /SUPPRESSMSGBOXES '/DIR=C:\ZDNP' '/LOG=C:\arch.log' || rc=$?
+          echo "x86 setup code $rc"
+          test "$rc" -eq 1
+          test ! -e "$WINEPREFIX/drive_c/ZDNP/zdnp_e_podnesoci.exe"
+          cat "$WINEPREFIX/drive_c/arch.log" | tail -18
+          X86
       - uses: actions/upload-artifact@v6
         if: always()
         with:
