@@ -14,7 +14,7 @@ const useCloud=process.env.ZDNP_LOCAL_WORKER==='yes';
 const store=useCloud?null:makeStore();
 const mf=useCloud?new (await import('miniflare')).Miniflare({
   modules:true,script:readFileSync(new URL('src/worker.js',backend),'utf8'),
-  host:'127.0.0.1',port:0,compatibilityDate:'2026-11-29',
+  host:'127.0.0.1',port:0,compatibilityDate:'2026-08-06',
   bindings:{NGAD_LOGIN_PASSWORD:'simulation-admin-password-123456'},
   durableObjects:{APP_STORE:{className:'EPodnesociStore',useSQLite:true}},
   durableObjectsPersist:false
