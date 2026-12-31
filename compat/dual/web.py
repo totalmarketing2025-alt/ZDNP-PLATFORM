@@ -100,7 +100,7 @@ for name in ('main.dart','src/offline_import_page.dart'):
               String text='Известувањата се прикажуваат во насловот на картичката.';
               try{
                 final allowed=html.Notification.permission=='granted'||await html.Notification.requestPermission()=='granted';
-                if(allowed)text='Известувањата се вклучени додека картичката е отворена.';
+                if(allowed)text='Известувањата се вклучени додека апликацијата е отворена.';
               }catch(_){}
               if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(text)));
             }),
@@ -129,5 +129,5 @@ p.write_text(s)
 p=Path('pubspec.yaml')
 p.write_text(p.read_text().replace('  assets:\n','  assets:\n    - assets/Roboto-Regular.ttf\n    - assets/Roboto-Bold.ttf\n'))
 Path('web').mkdir(exist_ok=True)
-Path('web/index.html').write_text('''<!doctype html><html lang="mk"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ZDNP · е-Поднесоци</title></head><body><script>setInterval(function(){fetch('./state',{cache:'no-store'}).catch(function(){document.body.textContent='Отворете ја апликацијата повторно преку кратенката ZDNP.';});},30000);</script><script src="main.dart.js"  defer></script></body></html>''')
+Path('web/index.html').write_text('''<!doctype html><html lang="mk"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ZDNP · е-Поднесоци</title></head><body><script>window.addEventListener("flutter-first-frame",function(){window.zdnpReady=true;});setInterval(function(){fetch('./state',{cache:'no-store'}).catch(function(){document.body.textContent='Отворете ја апликацијата повторно преку кратенката ZDNP.';});},30000);</script><script src="main.dart.js"  defer></script></body></html>''')
 p=Path("lib/main.dart");p.write_text(p.read_text().replace("e is HttpException","e is ApiException"))

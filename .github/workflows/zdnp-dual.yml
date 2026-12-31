@@ -1,8 +1,8 @@
-name: ZDNP Web Windows 7 SP1 x86 and x64
+name: ZDNP Desktop Windows 7 SP1 x86 and x64
 on:
   push:
     branches: [build/zdnp-win7-033]
-    paths: ['.github/workflows/zdnp-dual.yml', 'compat/dual/**']
+    paths: ['.github/workflows/zdnp-dual.yml', 'compat/dual/**', 'test/dual/window.ps1', 'test/dual/screen.js']
 permissions:
   contents: read
 jobs:
@@ -40,6 +40,9 @@ jobs:
           Copy-Item "$fonts/Roboto_LICENSE.txt" $dest
           python -m pip install pillow -q
           python -c "from PIL import Image; Image.open('assets/zdnp-idrizovo-emblem.png').convert('RGBA').resize((256,256)).save('../../compat/dual/zdnp.ico')"
+      - name: Bundle standalone window
+        working-directory: compat/dual
+        run: ./desktop.ps1
       - name: Build and package native launchers
         working-directory: compat/dual
         run: |
@@ -60,6 +63,13 @@ jobs:
           name: ZDNP-Setup-x86-x64
           path: compat/dual/out/*.exe
           if-no-files-found: error
+      - name: Upgrade the released Win7 version
+        working-directory: compat/dual
+        run: |
+          curl.exe -fsSL --retry 3 'https://github.com/totalmarketing2025-alt/ZDNP-PLATFORM/releases/download/win7-v0.3.3-r2/ZDNP-ePodnesoci-0.3.3-r2-Win7-x86-x64.exe' -o old.exe
+          if ((Get-FileHash old.exe).Hash -ne '1677264803dd29def7e652bde91636d231ea2a8218db60e647039bead2a01001') {throw 'unexpected r2 file'}
+          $p=Start-Process .\old.exe -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /SP- /NORESTART /DIR="C:\ZDNP Test"' -Wait -PassThru
+          if ($p.ExitCode) {throw "r2 install"}
       - name: Test on native Windows x64
         working-directory: compat/dual
         run: |
@@ -74,15 +84,13 @@ jobs:
             Write-Host "Test result $path $($child.ExitCode)"
             if ($child.ExitCode -ne $(if ($path -eq $app){64}else{32})) {throw "self test"}
           }
-          $p=Start-Process $app -ArgumentList '--qa-local' -WorkingDirectory "$pwd" -PassThru
-          Start-Sleep 3
-          $url=Get-Content qa-url.txt -Raw
-          $browser='C:\Program Files\Google\Chrome\Application\chrome.exe'
-          Start-Process $browser -ArgumentList "--headless --disable-gpu --no-first-run --window-size=1120,800 --user-data-dir=$env:RUNNER_TEMP/qa-profile --virtual-time-budget=8000 --screenshot=$pwd/screen.png $url" -Wait
-          Stop-Process $p.Id -Force
-          $p.WaitForExit()
+          & ../../test/dual/window.ps1
+          $env:QA_PNG="$pwd\screen.png"
+          Get-Content ../../test/dual/screen.js -Raw | Add-Content "$root\desktop\resources\app\main.js" -Encoding utf8
+          $p=Start-Process $app -WorkingDirectory "$env:TEMP" -PassThru
+          if (!$p.WaitForExit(60000) -or !(Test-Path screen.png)) {throw 'No login page captured'}
           $remove=Start-Process $u -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait -PassThru
-          if ($remove.ExitCode -or (Test-Path $app)) {throw "removal"}
+          if ($remove.ExitCode -or (Test-Path $app) -or (Test-Path "$root\desktop\ZDNP-Window.exe")) {throw "removal"}
           Write-Host 'PASS native x64 install, launch and uninstall'
           python -c "from PIL import Image; im=Image.open('screen.png');assert len(im.getcolors(5000000))>100"
       - uses: actions/upload-artifact@v6
@@ -125,19 +133,6 @@ jobs:
           wineboot -i
           winecfg -v win7
           wine cmd /c ver |grep -F '6.1.7601'
-          cat > capture.c <<'C'
-          #include <stdio.h>
-          #include <string.h>
-          int main(int n, char **a) {
-            if(n!=2 || strncmp(a[1],"http://127.0.0.1:",17))return 1;
-            FILE *f=fopen("C:\\view.txt","w");if(!f)return 2;
-            fputs(a[1],f);fclose(f);return 0;
-          }
-          C
-          i686-w64-mingw32-gcc-posix capture.c -o "$WINEPREFIX/drive_c/capture.exe"
-          wine reg add 'HKCR\http\shell\open\command' /ve /d 'C:\capture.exe "%1"' /f
-          wine reg add 'HKCU\Software\Classes\http\shell\open\command' /ve /d 'C:\capture.exe "%1"' /f
-          wine reg add 'HKCU\Software\Classes\http' /v 'URL Protocol' /d '' /f
           app="$WINEPREFIX/drive_c/ЗДНП Test"
           for n in 1 2; do
             timeout 100 wine ./*.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- '/DIR=C:\ЗДНП Test' "/LOG=C:\\install$n.log"
@@ -151,15 +146,17 @@ jobs:
             echo "Self-test $rc"
             test "$rc" = "$EXPECT"
           done
-          wine "$app/ZDNP.exe" &
+          file "$app/desktop/ZDNP-Window.exe" | grep 'Intel 80386'
+          test -f "$app/desktop/resources/app/main.js"
+          wine "$app/ZDNP.exe" --qa-local &
           pid=$!
-          for i in {1..35}; do test -s "$WINEPREFIX/drive_c/view.txt" && break; sleep 1; done
+          for i in {1..35}; do test -s "qa-url.txt" && break; sleep 1; done
           curl -sS -o /dev/null -w 'Production control response %{http_code}\n' https://zdnp-e-podnesoci-app-api.totalmarketing2025.workers.dev/api/health
           npm install playwright-core --no-audit --no-fund --ignore-scripts
           node <<'JS'
           const {chromium}=require('playwright-core'),fs=require('fs');
           (async()=>{
-            const base=fs.readFileSync(process.env.WINEPREFIX+'/drive_c/view.txt','utf8').trim();
+            const base=fs.readFileSync('qa-url.txt','utf8').trim();
             if(!/^http:\/\/127\.0\.0\.1:\d+\/[a-f0-9]{64}\/$/.test(base))throw Error('invalid local URL');
             const b=await chromium.launch({channel:'chrome'});
             try{
@@ -186,6 +183,7 @@ jobs:
           sleep 5
           test ! -e "$app/ZDNP.exe"
           test ! -e "$app/unins000.exe"
+          test ! -e "$app/desktop/ZDNP-Window.exe"
           grep sample "$app/пример.txt"
           echo "PASS $WINEARCH install, reinstall, local UI assets, uninstall and user file"
           CHECK

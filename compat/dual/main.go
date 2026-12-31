@@ -25,16 +25,20 @@ var app embed.FS
 
 const api = "https://zdnp-e-podnesoci-app-api.totalmarketing2025.workers.dev"
 
+var startupError = func(message string) { panic(message) }
+
 func main() {
 	listener, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
-		panic(err)
+		startupError("Не може да се отвори локална врска. Затворете ја апликацијата и обидете се повторно.")
+		return
 	}
 	host := listener.Addr().String()
 	origin := "http://" + host
 	var key [32]byte
 	if _, err = rand.Read(key[:]); err != nil {
-		panic(err)
+		startupError("Не може да се започне безбедна сесија. Рестартирајте го компјутерот.")
+		return
 	}
 	prefix := "/" + hex.EncodeToString(key[:]) + "/"
 	start := origin + prefix
