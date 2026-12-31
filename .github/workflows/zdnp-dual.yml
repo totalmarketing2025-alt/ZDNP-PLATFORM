@@ -1,0 +1,152 @@
+name: ZDNP Web Windows 7 SP1 x86 and x64
+on:
+  push:
+    branches: [build/zdnp-win7-033]
+    paths: ['.github/workflows/zdnp-dual.yml', 'compat/dual/**']
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.16.9'
+          channel: stable
+          cache: true
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.20.14'
+          cache: false
+      - name: Build Flutter online client
+        working-directory: apps/e-podnesoci
+        run: |
+          $env:PYTHONUTF8='1'
+          python ../../compat/win7/prepare.py
+          if ($LASTEXITCODE) {exit 1}
+          python ../../compat/dual/web.py
+          if ($LASTEXITCODE) {exit 1}
+          $fonts = "$env:FLUTTER_ROOT/bin/cache/artifacts/material_fonts"
+          Copy-Item "$fonts/Roboto-Regular.ttf","$fonts/Roboto-Bold.ttf" assets/
+          flutter pub get
+          if ($LASTEXITCODE) {exit 1}
+          flutter build web --release --web-renderer html --pwa-strategy=none --no-tree-shake-icons --no-pub
+          if ($LASTEXITCODE) {exit 1}
+          $dest = '../../compat/dual/web'
+          Copy-Item build/web $dest -Recurse
+          Remove-Item "$dest/canvaskit" -Force -Recurse -ErrorAction SilentlyContinue
+          Copy-Item "$fonts/Roboto_LICENSE.txt" $dest
+          python -m pip install pillow -q
+          python -c "from PIL import Image; Image.open('assets/zdnp-idrizovo-emblem.png').convert('RGBA').resize((256,256)).save('../../compat/dual/zdnp.ico')"
+      - name: Build and package native launchers
+        working-directory: compat/dual
+        run: |
+          foreach ($arch in '386','amd64') {
+            $env:GOARCH = $arch
+            go build -trimpath -ldflags "-s -w -H=windowsgui" -o "client$arch.exe" main.go open_windows.go
+            if ($LASTEXITCODE) {exit 1}
+          }
+          $iscc = Get-ChildItem "C:/Program Files (x86)/Inno Setup */ISCC.exe" | Sort-Object FullName | Select-Object -Last 1
+          if (!$iscc) {choco install innosetup -y --no-progress; $iscc=Get-ChildItem "C:/Program Files (x86)/Inno Setup */ISCC.exe" | Select-Object -First 1}
+          $source=Get-Content dual.iss -Raw -Encoding utf8
+          Set-Content setup.iss $source -Encoding utf8BOM
+          & $iscc.FullName setup.iss
+          if ($LASTEXITCODE) {exit 1}
+          Get-FileHash out/*.exe | Format-List
+      - uses: actions/upload-artifact@v6
+        with:
+          name: ZDNP-Setup-x86-x64
+          path: compat/dual/out/*.exe
+          if-no-files-found: error
+      - name: Test on native Windows x64
+        working-directory: compat/dual
+        run: |
+          $setup=(Get-Item out/*.exe).FullName
+          $root="C:\ZDNP Test"
+          $app="$root\ZDNP.exe"
+          $u="$root\unins000.exe"
+          $install=Start-Process $setup -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /SP- /NORESTART /DIR="C:\ZDNP Test"' -Wait -PassThru
+          if ($install.ExitCode -or (Get-FileHash $app).Hash -ne (Get-FileHash clientamd64.exe).Hash) {throw "install"}
+          foreach ($path in $app, "$pwd\client386.exe") {
+            $child=Start-Process $path -ArgumentList '--self-test' -Wait -PassThru
+            Write-Host "Test result $path $($child.ExitCode)"
+            if ($child.ExitCode -ne $(if ($path -eq $app){64}else{32})) {throw "self test"}
+          }
+          $p=Start-Process $app -ArgumentList '--qa-local' -WorkingDirectory "$pwd" -PassThru
+          Start-Sleep 3
+          $url=Get-Content qa-url.txt -Raw
+          $browser='C:\Program Files\Google\Chrome\Application\chrome.exe'
+          Start-Process $browser -ArgumentList "--headless --disable-gpu --no-first-run --window-size=1120,800 --user-data-dir=$env:RUNNER_TEMP/qa-profile --virtual-time-budget=8000 --screenshot=$pwd/screen.png $url" -Wait
+          Stop-Process $p.Id -Force
+          $p.WaitForExit()
+          $remove=Start-Process $u -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait -PassThru
+          if ($remove.ExitCode -or (Test-Path $app)) {throw "removal"}
+          Write-Host 'PASS native x64 install, launch and uninstall'
+          python -c "from PIL import Image; im=Image.open('screen.png');assert len(im.getcolors(5000000))>100"
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: native-screen
+          path: compat/dual/screen.png
+  wine:
+    needs: package
+    if: always() && !cancelled()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 13
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: win32
+            code: 32
+          - arch: win64
+            code: 64
+    steps:
+      - uses: actions/download-artifact@v6
+        with:
+          name: ZDNP-Setup-x86-x64
+      - name: Prepare Wine
+        run: |
+          sudo dpkg --add-architecture i386
+          sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=15 update -qq
+          sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=15 install -qy --no-install-recommends wine64 wine32:i386 wine xvfb xauth fonts-wine fonts-dejavu-core > /tmp/apt.log
+      - name: Verify both Windows architectures
+        env:
+          WINEARCH: ${{ matrix.arch }}
+          EXPECT: ${{ matrix.code }}
+          WINEDLLOVERRIDES: mscoree,mshtml=
+          WINEDEBUG: -all,err+module
+        run: |
+          export WINEPREFIX="$RUNNER_TEMP/zdnp"
+          sha256sum *.exe
+          xvfb-run -a bash -eu <<'CHECK'
+          wineboot -i
+          winecfg -v win7
+          wine cmd /c ver |grep -F '6.1.7601'
+          app="$WINEPREFIX/drive_c/ЗДНП Test"
+          for n in 1 2; do
+            timeout 100 wine ./*.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- '/DIR=C:\ЗДНП Test' "/LOG=C:\\install$n.log"
+            file "$app/ZDNP.exe"
+            if [ "$EXPECT" = 32 ]; then file "$app/ZDNP.exe"|grep 'Intel 80386'; else file "$app/ZDNP.exe"|grep 'x86-64'; fi
+            test -f "$app/unins000.exe"
+            echo "PASS setup $n"
+            if [ "$n" = 1 ]; then echo sample >"$app/пример.txt"; fi
+            rc=0
+            timeout 45 wine "$app/ZDNP.exe" --self-test || rc=$?
+            echo "Self-test $rc"
+            test "$rc" = "$EXPECT"
+          done
+          timeout 90 wine "$app/unins000.exe" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART '/LOG=C:\remove.log'
+          sleep 5
+          test ! -e "$app/ZDNP.exe"
+          test ! -e "$app/unins000.exe"
+          grep sample "$app/пример.txt"
+          echo "PASS $WINEARCH install, reinstall, local UI assets, uninstall and user file"
+          CHECK
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: logs-${{ matrix.arch }}
+          path: ${{ runner.temp }}/zdnp/drive_c/*.log
