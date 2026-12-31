@@ -148,6 +148,19 @@ try {
  await staff(path,{},200,'DELETE');
  console.log('PASS group chat, UTF-8, attachment bytes, leave and delete');
  if(process.env.ZDNP_BROWSER_TEST==='yes'){
+   if(process.env.ZDNP_TEST_WINDOW){
+     const endpoint=await client(true);
+     const out=join(process.cwd(),arch);
+     const proc=spawn(process.env.ZDNP_TEST_WINDOW,[],{env:{...process.env,ZDNP_START:endpoint,QA_OUT:out},stdio:'ignore'});
+     const deadline=setTimeout(()=>proc.kill(),65000);
+     const [code]=await once(proc,'exit');
+     clearTimeout(deadline);
+     const report=readFileSync(out+'.txt','utf8');
+     console.log(arch,report);
+     assert.equal(code,0);
+     assert(report.includes('PASS reload and logout'));
+     assert.equal((await (await fetch(endpoint+'state')).json()).active,false);
+   }else{
    const {chromium}=await import('playwright-core');
    const b=await chromium.launch({channel:'chrome'});
    const page=await b.newPage({viewport:{width:1120,height:800}});
@@ -170,6 +183,7 @@ try {
      assert.equal((await (await fetch(endpoint+'state')).json()).active,false);
      console.log('PASS browser UI',arch,'login, dashboard, notifications, refresh and logout');
    }finally{await b.close()}
+   }
  }
  await admin('api/system/backup');
  await admin('api/logout',{});assert.equal((await admin('state')).active,false);await admin('api/me',undefined,401);
