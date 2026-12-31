@@ -5,6 +5,7 @@ on:
     paths: ['.github/workflows/zdnp-isolated.yml','test/dual/roundtrip.mjs']
 permissions:
   contents: read
+  actions: read
 jobs:
   test:
     runs-on: windows-2022
@@ -21,10 +22,36 @@ jobs:
       - name: Local SQLite Worker suite
         working-directory: cloudflare-e-podnesoci-app
         run: npm test
+      - uses: actions/download-artifact@v6
+        with:
+          github-token: ${{ github.token }}
+          run-id: 52938723277
+          name: ZDNP-Setup-x86-x64
+      - name: Extract UI from installed client in local-only mode
+        run: |
+          $setup=(Get-Item *.exe).FullName
+          if ((Get-FileHash $setup).Hash -ne '1677264803dd29def7e652bde91636d231ea2a8218db60e647039bead2a01001') {throw 'package mismatch'}
+          $p=Start-Process $setup -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /SP- /NORESTART' -PassThru -Wait
+          if ($p.ExitCode){throw 'setup failed'}
+          npm install playwright-core --ignore-scripts --no-audit --no-fund
       - name: Exercise x86 then x64 Windows builds without live records
         run: |
+          $root="$env:LOCALAPPDATA\Programs\ZDNP-Web"
+          $launcher=Start-Process "$root\ZDNP.exe" -WorkingDirectory "$pwd" -ArgumentList '--qa-local' -PassThru
+          Start-Sleep 2
+          $env:ZDNP_BROWSER_TEST='yes'
           foreach ($arch in '386','amd64') {
             $env:GOARCH=$arch
             node --experimental-sqlite test/dual/roundtrip.mjs
             if ($LASTEXITCODE) {exit 1}
           }
+
+          Stop-Process $launcher.Id -Force
+          $launcher.WaitForExit()
+          $u=Start-Process "$root\unins000.exe" -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -PassThru -Wait
+          if($u.ExitCode -or (Test-Path "$root\ZDNP.exe")){throw 'Removal failed'}
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: isolated-screens
+          path: '*-view.png'

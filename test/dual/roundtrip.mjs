@@ -26,14 +26,24 @@ try {
  writeFileSync(join(tmp,'main.go'),code);
  writeFileSync(join(tmp,'stub.go'),'package main;import "fmt";func openBrowser(s string){fmt.Println(s)}');
  mkdirSync(join(tmp,'web'));writeFileSync(join(tmp,'web/index.html'),'test');
+ if(process.env.ZDNP_BROWSER_TEST==='yes'){
+   const url=readFileSync('qa-url.txt','utf8').trim();
+   assert(/^http:\/\/127\.0\.0\.1:\d+\/[a-f0-9]{64}\/$/.test(url));
+   for(const dir of ['assets','assets/assets','assets/fonts','assets/shaders'])mkdirSync(join(tmp,'web',dir));
+   for(const f of ['','main.dart.js','assets/AssetManifest.bin.json','assets/AssetManifest.json','assets/AssetManifest.bin','assets/FontManifest.json','assets/fonts/MaterialIcons-Regular.otf','assets/assets/epodnesoci-logo.png','assets/assets/zdnp-idrizovo-emblem.png','assets/assets/Roboto-Regular.ttf','assets/assets/Roboto-Bold.ttf']){
+     const res=await fetch(url+f);
+     assert(res.ok,'missing '+f);writeFileSync(join(tmp,'web',f||'index.html'),Buffer.from(await res.arrayBuffer()));
+   }
+ }
  const arch=process.env.GOARCH||'amd64';
  const bin=process.platform==='win32'?'client.exe':'client';
  execFileSync('go',['build','-o',bin,'main.go','stub.go'],{cwd:tmp,env:{...process.env,GOARCH:arch},stdio:'inherit'});
  let count=0;
- async function client(){
+ async function client(browser=false){
    const ch=spawn(join(tmp,bin),[],{cwd:tmp,env:{SystemRoot:process.env.SystemRoot,PATH:process.env.PATH},stdio:['ignore','pipe','inherit']});kids.push(ch);
    const endpoint=(await Promise.race([once(ch.stdout,'data'),once(ch,'exit').then(()=>{throw Error('gateway exited early')})]))[0].toString().trim();
    assert(endpoint.startsWith('http://127.0.0.1:'));
+   if(browser)return endpoint;
    return async (path,body,expected=200,method=body?'POST':'GET')=>{
      const h={'Origin':new URL(endpoint).origin};
      const form=body instanceof FormData;
@@ -97,6 +107,30 @@ try {
  await director(path+'/leave',{});
  await staff(path,{},200,'DELETE');
  console.log('PASS group chat, UTF-8, attachment bytes, leave and delete');
+ if(process.env.ZDNP_BROWSER_TEST==='yes'){
+   const {chromium}=await import('playwright-core');
+   const b=await chromium.launch({channel:'chrome'});
+   const page=await b.newPage({viewport:{width:1120,height:800}});
+   const endpoint=await client(true);
+   const seen=new Set();
+   page.on('response',r=>{if(r.status()===200 && r.url().startsWith(endpoint+'api/'))seen.add(r.url().slice(endpoint.length).split('?')[0]);});
+   page.on('pageerror',e=>console.log('page exception',e.name));
+   try{
+     await page.goto(endpoint);await page.waitForTimeout(5500);
+     await page.mouse.click(530,370);await page.keyboard.type('qa.closed_unit');
+     await page.mouse.click(530,447);await page.keyboard.type('test-only-updated-9876');
+     await page.mouse.click(538,520);await page.waitForTimeout(6000);
+     await page.screenshot({path:arch+'-view.png'});
+     for(const path of ['api/login','api/me','api/requests','api/profile','api/notifications'])assert(seen.has(path),'missing '+path);
+     seen.clear();
+     await page.reload();await page.waitForTimeout(5500);
+     assert(seen.has('api/me')&&seen.has('api/requests'),'session did not survive refresh');
+     await page.mouse.click(1096,27);await page.waitForTimeout(2200);
+     assert(seen.has('api/logout'),'logout click');
+     assert.equal((await (await fetch(endpoint+'state')).json()).active,false);
+     console.log('PASS browser UI',arch,'login, dashboard, notifications, refresh and logout');
+   }finally{await b.close()}
+ }
  await admin('api/system/backup');
  await admin('api/logout',{});assert.equal((await admin('state')).active,false);await admin('api/me',undefined,401);
  console.log('PASS backup status and logout;',count,'requests');
