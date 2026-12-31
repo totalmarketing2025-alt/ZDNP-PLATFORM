@@ -31,8 +31,9 @@ jobs:
           if ! gh release view "$tag" >/dev/null 2>&1; then
             gh release create "$tag" "$file" --target bab90e0ee2fd73e6ab232ef0736476086804eefb --prerelease --latest=false --title 'ЗДНП е-Поднесоци 0.3.3 r2 • Windows 7 SP1 x86 / x64' --notes "Еден инсталер за 32 и 64 бита. Потребен е прелистувач. Проверено со Wine и Windows Server 2022. Нема тест на физички Windows 7 или Authenticode потпис. SHA-256: $sha"
           fi
-          url=$(gh release view "$tag" --json assets -q '.assets[].url' | grep -F "/$file$")
+          url=$(gh release view "$tag" --json assets -q '.assets[].url' | grep -F "/$file")
           echo "$url"
-          gh release download "$tag" -p "$file" -D check
+          mkdir check
+          curl -fsSL --retry 4 "$url" -o "check/$file"
           cmp "$file" "check/$file"
           echo "PASS $url"
