@@ -20,7 +20,7 @@ jobs:
         run: |
           sudo dpkg --add-architecture i386
           sudo apt-get update -qq
-          sudo apt-get install -qy --no-install-recommends wine64 wine32:i386 wine xvfb xauth x11-utils scrot fonts-dejavu-core libgl1-mesa-dri > /tmp/wine-install.log
+          sudo apt-get install -qy --no-install-recommends wine64 wine32:i386 wine xvfb xauth x11-utils openbox xdotool scrot fonts-dejavu-core libgl1-mesa-dri > /tmp/wine-install.log
       - name: Wait for the specific build to pass
         env:
           GH_TOKEN: ${{ github.token }}
@@ -46,6 +46,7 @@ jobs:
           export WINEPREFIX="$RUNNER_TEMP/zdnp-wine"
           sha256sum *.exe
           xvfb-run -a -s "-screen 0 1440x900x24" bash -eu <<'CHECK'
+          openbox >/tmp/wm.log 2>&1 &
           wineboot -i
           winecfg -v win7
           wine cmd /c ver | tee version.txt
@@ -61,9 +62,24 @@ jobs:
             sleep 1
           done
           xwininfo -root -tree | tee windows.txt
-          scrot desktop.png
+          sleep 4
+          scrot restored.png
           grep '^PASS ' "$WINEPREFIX/drive_c/result.txt"
           wait "$pid"
+          for mode in normal software; do
+            if [ "$mode" = software ]; then export WINEDLLOVERRIDES="mscoree,mshtml,d3d11,d3d9="; fi
+            wine "$app/zdnp_e_podnesoci.exe" &
+            main=$!
+            sleep 14
+            scrot "$mode.png"
+            xdotool search --onlyvisible --name 'e-PODNESOCI' windowactivate --sync || true
+            xdotool key Tab
+            xdotool type 'QA-TEST'
+            sleep 2
+            scrot "$mode-input.png"
+            wine taskkill /F /IM zdnp_e_podnesoci.exe || true
+            wait "$main" || true
+          done
           timeout 90 wine "$app/unins000.exe" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART
           sleep 4
           test ! -e "$app/zdnp_e_podnesoci.exe"
@@ -73,7 +89,7 @@ jobs:
         with:
           name: wine-screen-and-version
           path: |
-            desktop.png
+            *.png
             windows.txt
             version.txt
             ${{ runner.temp }}/zdnp-wine/drive_c/setup.log
