@@ -1,0 +1,76 @@
+#zdnp-new-year:not([open]) { display: none; }
+html:has(#zdnp-new-year[open]) { overflow: hidden; }
+#zdnp-new-year {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  padding: 0;
+  border: 0;
+  border-radius: 18px;
+  overflow: hidden;
+  width: min(480px, 92vw, 74vh);
+  width: min(480px, 92vw, 74dvh);
+  max-width: none;
+  max-height: none;
+  background: #082d4b;
+  color: white;
+  box-shadow: 0 0 0 1px #f7ce7a70, 0 20px 80px #0007;
+}
+#zdnp-new-year::backdrop { background: rgba(2, 17, 32, .78); }
+#zdnp-new-year img { display: block; width: 100%; height: auto; }
+#zdnp-new-year button {
+  position: absolute;
+  top: 5px;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  color: #fff;
+  background: #05243dec;
+  border: 1px solid #ffffff55;
+  border-radius: 50%;
+  cursor: pointer;
+  font: 700 14px/1 system-ui, sans-serif;
+}
+#zdnp-new-year .ny-close { right: 5px; }
+#zdnp-new-year .ny-switch { left: 5px; }
+#zdnp-new-year button:focus-visible { outline: 2px solid #ffd479; outline-offset: 1px; }
+#zdnp-new-year button:hover { background: #164b6c; border-color: #ffd479; }
+
+/* Keep the greeting legible. Light falls only over the bridge and sky. */
+@media (prefers-reduced-motion: no-preference) {
+  #zdnp-new-year[open] { animation: zdnp-ny-in .32s ease-out; }
+  #zdnp-new-year[open]::before, #zdnp-new-year[open]::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+  }
+  #zdnp-new-year[open]::before {
+    background-image: radial-gradient(circle, #fff 1px, transparent 1.6px),
+      radial-gradient(circle, #fff9 1.2px, transparent 1.8px);
+    background-size: 51px 67px, 87px 94px;
+    clip-path: polygon(0 0,100% 0,100% 87%,0 87%,0 47%,100% 47%,100% 24%,0 24%);
+    animation: zdnp-ny-snow 4.8s linear both;
+  }
+  #zdnp-new-year[open]::after {
+    background: radial-gradient(circle at 50% 4%, #ffda82a8, transparent 7%),
+      radial-gradient(circle at 8% 54%, #ffcc7880, transparent 8%),
+      radial-gradient(circle at 93% 58%, #ffc55966, transparent 10%);
+    animation: zdnp-ny-glow 2.4s ease-in-out 2 both;
+  }
+}
+@keyframes zdnp-ny-in {
+  from { opacity: 0; transform: translateY(8px) scale(.98); }
+}
+@keyframes zdnp-ny-snow {
+  0%,100% { opacity: 0; }
+  15%,80% { opacity: .78; }
+  100% { background-position: -13px 92px, 20px 147px; }
+}
+@keyframes zdnp-ny-glow {
+  0%,100% { opacity: 0; }
+  50% { opacity: 1; }
+}

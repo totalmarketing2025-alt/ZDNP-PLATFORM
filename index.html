@@ -334,6 +334,7 @@ nav a:focus-visible,.language-switch button:focus-visible,.menu-toggle:focus-vis
 @media(max-width:600px){.nav{gap:6px}.brand{gap:6px}.brand img{width:36px;height:36px}.brand strong{font-size:.77rem}.brand small{font-size:.6rem}.language-switch{padding:2px;gap:1px}.language-switch button{padding:5px 6px;min-height:38px;font-size:.8rem}.header-login{padding:7px 9px;min-height:38px;font-size:.77rem}.menu-toggle{padding:6px 9px;min-height:38px}}
 @media(max-width:390px){.brand small{display:none}.brand img{width:32px;height:32px}.header-login{padding:6px 7px}.header-login span[aria-hidden]{display:none}}
 </style>
+<link rel="stylesheet" href="/assets/new-year-2027.css"/>
 </head>
 <body>
 <div class="topline"><div class="container"><span><span data-i18n="0">Независна граѓанска платформа „Нов почеток“ – Скопје</span></span><span><span data-i18n="1">Човекови права • Поддршка • Ресоцијализација</span></span></div></div>
@@ -960,5 +961,15 @@ setLanguage(preferred);
  }
 })();
 </script>
+<dialog id="zdnp-new-year" aria-label="Новогодишна честитка" aria-describedby="ny-card">
+  <img id="ny-card" width="1122" height="1402" alt=""/>
+  <button type="button" class="ny-close" aria-label="Затвори" autofocus>
+    <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true">
+      <path d="M4 4l12 12M4 16L16 4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+    </svg>
+  </button>
+  <button type="button" class="ny-switch" lang="sq" aria-label="Shqip">SQ</button>
+</dialog>
+<script defer src="/assets/new-year-2027.js"></script>
 </body>
 </html>
